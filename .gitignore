@@ -219,3 +219,8 @@ __marimo__/
 
 # API secrets
 .env
+
+# Local research data (never commit raw posts or market datasets)
+data/raw/
+data/processed/
+exports/

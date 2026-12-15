@@ -1,122 +1,76 @@
-# Social Media Sentiment-Driven Trading Research
+# Pulse Terminal
+### Social media sentiment × market research
 
-A non-commercial Python portfolio project that investigates whether aggregated public discussion sentiment from Reddit can provide useful alternative-data signals when compared with historical stock-price movements.
+A Streamlit portfolio project for testing whether aggregated public-discussion sentiment preceded price returns in a given sample. The long/cash simulation exposes its signal and execution ledger. It does not place orders or provide investment advice.
 
-## Project Overview
+| Workspace | What works |
+| --- | --- |
+| Market & sentiment | Interactive matched price, sentiment and post-count charts |
+| Backtest | Adjustable threshold, post floor and one-way trading cost; equity and drawdown versus gross buy & hold |
+| Data quality | Input validation, duplicate and rejection counts, per-session ledger and aggregate CSV exports |
+| Data sources | Deterministic synthetic demo or authorised CSV uploads; optional read-only Reddit importer |
 
-This project analyses publicly available discussion from selected finance-related Reddit communities, initially focusing on `r/wallstreetbets` and selected stock tickers such as `NVDA`.
+## Run locally
 
-The workflow will:
+Use Python **3.12**.
 
-1. Retrieve a small volume of publicly available Reddit posts through the official Reddit Data API.
-2. Extract post titles, self-text, timestamps, subreddit names, and limited public engagement metadata.
-3. Use natural-language processing to calculate post-level sentiment scores.
-4. Aggregate sentiment into hourly or daily sentiment indices.
-5. Compare aggregated sentiment indicators with historical market-price data.
-6. Evaluate a simple offline, rules-based backtesting strategy.
-
-The purpose is educational: to develop practical skills in Python, data engineering, natural-language processing, time-series analysis, and quantitative research.
-
-## Important Disclaimer
-
-This is an educational and non-commercial research project.
-
-It is **not** a live trading system and does not execute trades, provide investment advice, guarantee predictions, or recommend securities. Any analysis produced by this project is for learning and portfolio demonstration only.
-
-## Data Use and Privacy
-
-The application is designed to operate in read-only mode.
-
-It will not:
-
-* Post, comment, vote, message users, or moderate content on Reddit.
-* Access private or restricted content.
-* Build individual user profiles.
-* Collect private personal information.
-* Sell, redistribute, or publish raw Reddit content.
-* Scrape Reddit outside of the official API.
-
-Any public demonstration of results will use aggregated statistics, research charts, and anonymised summaries rather than raw posts or user-level data.
-
-## Planned Tech Stack
-
-* **Python**
-* **PRAW** — Reddit Data API access
-* **Pandas / NumPy** — data processing
-* **NLTK VADER** — sentiment analysis
-* **yfinance** — historical market-price data
-* **Matplotlib / Seaborn** — data visualisation
-* **Jupyter Notebook** — exploratory analysis and reproducible research
-
-## Planned Workflow
-
-```text
-Reddit Data API
-      ↓
-Data ingestion and cleaning
-      ↓
-Ticker filtering and text preprocessing
-      ↓
-VADER sentiment scoring
-      ↓
-Hourly / daily sentiment aggregation
-      ↓
-Historical stock-price alignment
-      ↓
-Offline backtesting and performance evaluation
-      ↓
-Visualisation and research findings
+```bash
+python -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+python -m streamlit run app.py
 ```
 
-## Initial Research Question
+On Windows, activate with `.venv\Scripts\Activate.ps1`. The app opens in **Synthetic demo** mode. Demo prices and text are fabricated, with a weak simulated relationship between sentiment and price in the generator. The demo is a software walkthrough, not evidence of profitability.
 
-> Can aggregate retail-investor discussion sentiment from Reddit provide a measurable signal that is associated with subsequent stock-price movements?
+## Use your own data
 
-The initial analysis will focus on selected highly discussed equities, such as Nvidia (`NVDA`), and will compare sentiment signals against historical daily market data.
+Use **Upload CSVs** and the templates in the sidebar. Supply one asset and pre-filter related posts before uploading. Each file may be up to 8 MB, with up to 10,000 price rows or 25,000 post rows.
 
-## Repository Structure
+| File | Required columns | Example |
+| --- | --- | --- |
+| Prices | `date,close` | `2025-01-06,145.50` |
+| Posts | `timestamp,text` | `2025-01-05T19:40:00Z,"Strong results this quarter"` |
 
-```text
-social-media-sentiment-trading/
-│
-├── data/
-│   ├── raw/
-│   └── processed/
-│
-├── notebooks/
-│
-├── src/
-│   ├── data_ingestion/
-│   ├── sentiment_analysis/
-│   ├── backtesting/
-│   └── visualisation/
-│
-├── tests/
-│
-├── .gitignore
-├── requirements.txt
-└── README.md
+Use consistently adjusted closes and all market sessions in the period. Use an authorised data provider. Use UTC or an explicit offset for post timestamps; the app normalises to UTC. Invalid price rows are rejected rather than filled. Invalid post rows are counted and skipped. Same-day identical normalised text is deduplicated; differently worded spam is not automatically detected. Blank sentiment means **no usable posts**, not neutral sentiment.
+
+### Optional: Reddit ingestion (recent posts only)
+
+The app itself never connects to Reddit. Run the optional importer **locally** only with Reddit-approved Data API access and a read-only OAuth token. Supply `REDDIT_ACCESS_TOKEN` and a descriptive `REDDIT_USER_AGENT` via your environment or secrets manager; never commit a token. The importer makes a single authenticated GET, filters literal uppercase ticker mentions, and keeps timestamps and text only. It does not retrieve a complete history.
+
+```bash
+python reddit_import.py --subreddit wallstreetbets --ticker NVDA --limit 50
 ```
 
-## Project Status
+The default output, `exports/reddit_posts.csv`, is ignored by Git. Do not redistribute raw posts. Follow [Reddit Data API requirements](https://support.reddithelp.com/hc/en-us/articles/16160319875092-Reddit-Data-API-Wiki) for retention and deletion. **The importer is fixture-tested, not verified against a live approved Reddit account.**
 
-**Current stage:** Initial repository setup and Reddit Data API access request.
+## Backtest contract
 
-Planned development stages:
+1. Score English text with VADER compound, then average scores across the posts made available to each session. VADER is a lexicon baseline; finance jargon, sarcasm, bots and ticker ambiguity can distort scores.
+2. Map complete UTC-day buckets to **the first strictly later market session**. Friday and weekend posts can roll into Monday; Monday posts cannot set the Monday close position.
+3. At the close, go long only when mean sentiment is **above** the threshold and the post floor is met. Otherwise hold cash. Start flat. Today's new position earns no return until the following close.
+4. Apply one-way cost at every entry and exit: `(1 + prior_position × market_return) × (1 − cost) − 1`. Mark open positions to market at the end without forced liquidation. Buy & hold is gross over the same window.
+5. Sharpe uses a zero risk-free rate and the selected 252 or 365 periods. It is undefined for near-zero variability. Drawdown is relative to peak net equity.
 
-* [ ] Set up Reddit API access and read-only data ingestion
-* [ ] Store cleaned post data in a structured dataset
-* [ ] Implement sentiment scoring with VADER
-* [ ] Build daily sentiment indices
-* [ ] Download aligned historical stock-price data
-* [ ] Implement offline backtesting logic
-* [ ] Evaluate cumulative returns, Sharpe ratio, and maximum drawdown
-* [ ] Create portfolio-quality charts and documentation
+There is no parameter optimisation, live price feed, broker integration, or claim of out-of-sample validity. Lock parameters before testing unseen periods. Check corporate actions, missing sessions, upstream data handling, and licensing. Raw text is not displayed or exported. Uploaded data is processed by the Streamlit host, so do not upload confidential or unauthorised material.
 
-## Author
+## Tests and deployment
 
-Independent developer and MSc Business Analytics student.
+```bash
+python -m pip install -r requirements-dev.txt
+python -m pytest -q
+```
 
-## License
+Coverage includes CSV validation, deduplication and timezones, causality and weekend alignment, entry and exit costs, missing signals, a mocked Reddit importer, and Streamlit smoke tests.
 
-This repository will use the MIT License.
+For [Streamlit Community Cloud](https://docs.streamlit.io/deploy/streamlit-community-cloud/deploy-your-app/deploy), select this repo, branch `main`, entrypoint **`app.py`**, and Python **3.12**. Demo and CSV mode do not need any secrets. The repo is ready for deployment; the app is not currently deployed to Community Cloud.
+
+| File | Role |
+| --- | --- |
+| `app.py` | Streamlit UI, charts and export |
+| `engine.py` | Validation, NLP, time alignment and simulation |
+| `reddit_import.py` | Optional local Reddit API import |
+| `tests/` | Regression and UI tests |
+| `.streamlit/config.toml` | Theme and upload limit |
+
+MIT licence; see [LICENSE](LICENSE).
