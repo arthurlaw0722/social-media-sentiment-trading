@@ -6,7 +6,8 @@ def test_demo_runs_and_threshold_controls():
     assert not app.exception
     assert len(app.tabs) == 4
     assert len(app.get("plotly_chart")) == 3
-    assert "SYNTHETIC DEMO" in app.info[0].value
+    assert any("SYNTHETIC DEMO" in el.proto.body for el in app.get("html"))
+    assert any("LAST SESSION" in el.proto.body for el in app.get("html"))
     app.number_input[0].set_value(100).run()
     assert not app.exception
     assert any("minimum-post threshold" in x.value for x in app.warning)

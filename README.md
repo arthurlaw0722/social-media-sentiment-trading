@@ -10,6 +10,8 @@ A Streamlit portfolio project for testing whether aggregated public-discussion s
 | Data quality | Input validation, duplicate and rejection counts, per-session ledger and aggregate CSV exports |
 | Data sources | Deterministic synthetic demo or authorised CSV uploads; optional read-only Reddit importer |
 
+The screen borrows the time-aligned chart hierarchy of [TradingView layouts](https://www.tradingview.com/support/solutions/43000746975-tradingview-layouts-a-quick-guide/) and the panel and shared-hover patterns of [Grafana dashboards](https://grafana.com/docs/grafana/latest/visualizations/dashboards/build-dashboards/modify-dashboard-settings/). The UI and code are original.
+
 ## Run locally
 
 Use Python **3.12**.
@@ -69,6 +71,7 @@ For [Streamlit Community Cloud](https://docs.streamlit.io/deploy/streamlit-commu
 | --- | --- |
 | `app.py` | Streamlit UI, charts and export |
 | `engine.py` | Validation, NLP, time alignment and simulation |
+| `terminal_ui.py` | Continuous market tape and inline latest-session signal |
 | `reddit_import.py` | Optional local Reddit API import |
 | `tests/` | Regression and UI tests |
 | `.streamlit/config.toml` | Theme and upload limit |

@@ -7,46 +7,26 @@ import streamlit as st
 from plotly.subplots import make_subplots
 
 from engine import DataError, demo_csvs, load_posts, load_prices, metrics, run_backtest, score_posts
+from terminal_ui import panel_bar, render_header, render_metrics, render_telemetry
 
 st.set_page_config(page_title="Pulse Terminal | Sentiment Research", page_icon="📡", layout="wide")
-CYAN, VIOLET, SLATE, INK, PANEL, GRID = "#4DEAD9", "#B998FF", "#8FA5C6", "#E9F3FF", "#101B2C", "#243651"
-st.markdown("""
-<style>
-.stApp{background:radial-gradient(ellipse at 88% 0%,#132647 0%,transparent 43%),#080D18}
-[data-testid=stSidebar]{background:#0C1526;border-right:1px solid #263957}
-.block-container{padding-top:3.15rem;max-width:1420px}
-.hero{overflow:hidden;border:1px solid #294468;border-left:3px solid #4DEAD9;
- border-radius:16px;padding:clamp(1.2rem,3vw,2.5rem);margin-bottom:1.25rem;
- background:linear-gradient(110deg,#101F36 28%,#192346a0),repeating-linear-gradient(90deg,#345174 0px,#345174 1px,transparent 1px,transparent 22px)}
-.hero .badge{display:inline-block;color:#81FBEE;font:bold .75rem ui-monospace,monospace;letter-spacing:.13em;
- padding:.28rem .52rem;background:#113739;border:1px solid #30676A;border-radius:5px}
-.hero h1{color:#F0F7FF;font-weight:760;font-size:clamp(2.3rem,5vw,4.5rem);letter-spacing:-.065em;
- line-height:1.04;padding:0;margin:.7rem 0 .36rem}.hero p{margin:.6rem 0 0;color:#AFC4DE;max-width:46rem}
-.kpi{height:100%;min-height:7.45rem;background:#101B2C;border:1px solid #243651;border-radius:12px;padding:1rem}
-.kpi b{display:block;color:#AFC4DE;font:bold .72rem ui-monospace,monospace;letter-spacing:.08em}
-.kpi strong{display:block;color:#F0F7FF;font-size:clamp(1.35rem,2.9vw,2.4rem);margin:.22rem 0;line-height:1.18}
-.kpi span{color:#A1B5D0;font-size:.82rem}
-@media(max-width:640px){.block-container{padding-top:3.4rem}.hero h1{letter-spacing:-.04em}}
-</style>
-<div class="hero"><span class="badge">RESEARCH TERMINAL / 01</span>
-<h1>Pulse Terminal</h1>
-<p>Social sentiment, market context and transparent historical simulation in one workspace.</p></div>
-""", unsafe_allow_html=True)
-
-
-def card(label, value, note):
-    # Only fixed labels and formatted numbers; never render uploaded strings as HTML.
-    st.markdown(f'<div class="kpi"><b>{label}</b><strong>{value}</strong><span>{note}</span></div>',
-                unsafe_allow_html=True)
+CYAN, VIOLET, SLATE, INK, PANEL, GRID = "#78DCFF", "#A79AC7", "#65829E", "#EAF3FF", "#0A111B", "#213248"
 
 
 def style(fig, title, height):
-    fig.update_layout(title=dict(text=title, x=.035), height=height, template="plotly_dark",
-                      font=dict(color=INK), paper_bgcolor=PANEL, plot_bgcolor=PANEL,
-                      margin=dict(l=14, r=16, t=64, b=18), hovermode="x unified",
-                      legend=dict(orientation="h", y=-.14, x=0))
-    fig.update_xaxes(gridcolor=GRID, zerolinecolor=GRID)
-    fig.update_yaxes(gridcolor=GRID, zerolinecolor=GRID)
+    fig.update_layout(title=dict(text=title, x=.025, y=.98, yanchor="top", font=dict(size=14)),
+                      height=height, template="plotly_dark",
+                      font=dict(color=INK, family="monospace", size=11),
+                      paper_bgcolor=PANEL, plot_bgcolor=PANEL,
+                      margin=dict(l=22, r=18, t=75, b=42), hovermode="x unified",
+                      hoverlabel=dict(bgcolor="#152438", bordercolor="#4a657e"),
+                      legend=dict(orientation="h", y=1.01, x=0, yanchor="bottom"),
+                      hoversubplots="axis")
+    fig.update_xaxes(gridcolor=GRID, zerolinecolor=GRID, showline=True,
+                     linecolor="#36516c", showspikes=True, spikecolor="#94b9d1",
+                     spikethickness=1, spikemode="across", spikedash="dot")
+    fig.update_yaxes(gridcolor=GRID, zerolinecolor=GRID, side="right",
+                     showline=True, linecolor="#36516c")
     return fig
 
 
@@ -63,9 +43,10 @@ def csv_bytes(frame):
     return frame.to_csv(index=True, date_format="%Y-%m-%dT%H:%M:%SZ", lineterminator="\n").encode()
 
 
-with st.sidebar:
-    st.caption("PULSE / CONTROL DECK")
-    st.header("Data & assumptions")
+heading = st.container()
+control_row = st.container(horizontal=True, gap="small")
+with control_row.popover("Data & strategy settings", type="tertiary"):
+    st.caption("Source, execution and risk controls")
     mode = st.radio("Data source", ["Synthetic demo", "Upload CSVs"])
     p_upload = s_upload = None
     if mode == "Upload CSVs":
@@ -83,8 +64,9 @@ with st.sidebar:
     calendar = st.radio("Sharpe annualisation", ["252 equity sessions", "365 daily sessions"])
     st.caption("Long/cash simulation · no broker connection")
 
+with heading:
+    render_header(mode == "Synthetic demo")
 if mode == "Synthetic demo":
-    st.info("SYNTHETIC DEMO · These prices and posts are generated, not live market data or evidence of an edge.")
     prices, daily, pq, sq = public_demo()
 else:
     st.info("CSV RESEARCH · One asset. Use consistently adjusted closes and authorised English-language posts. "
@@ -109,8 +91,9 @@ else:
         st.stop()
 
 lo, hi = prices.index[0].date(), prices.index[-1].date()
-chosen = st.date_input("Research window", (lo, hi), min_value=lo, max_value=hi,
-                       key=f"window-{mode}-{lo}-{hi}")
+with control_row.popover("Research window", type="tertiary"):
+    chosen = st.date_input("Research window", (lo, hi), min_value=lo, max_value=hi,
+                           key=f"window-{mode}-{lo}-{hi}")
 if not isinstance(chosen, (list, tuple)) or len(chosen) != 2:
     st.warning("Select both dates to run the analysis.")
     st.stop()
@@ -130,18 +113,12 @@ elif not result["position"].any():
 if result["market_return"].abs().max() > .33:
     st.warning("A close-to-close move exceeds 33%. Check split adjustments, data gaps and ticker consistency.")
 
-a, b, c, d = st.columns(4)
-with a:
-    card("STRATEGY / NET", f"{summary['net']:+.2%}", "After fees and slippage")
-with b:
-    card("BUY & HOLD / GROSS", f"{summary['benchmark']:+.2%}", "Price-only benchmark")
-with c:
-    card("MAX DRAWDOWN", f"{summary['max_drawdown']:.2%}", "Peak-to-trough strategy loss")
-with d:
-    card("SIGNAL COVERAGE", f"{summary['coverage']:.0%}", "Sessions with available posts")
+render_metrics(result, summary)
 
 t1, t2, t3, t4 = st.tabs(["Market & sentiment", "Backtest", "Data quality & exports", "Methodology"])
 with t1:
+    panel_bar("01", "Market tape", "DAILY CLOSE / SENTIMENT / VOLUME")
+    render_telemetry(result, threshold, int(min_posts), int(cost))
     market = make_subplots(rows=3, cols=1, shared_xaxes=True, vertical_spacing=.05, row_heights=[.47, .36, .17])
     market.add_trace(go.Scatter(x=result.index, y=result["close"], name="Daily close",
                                 line=dict(color=CYAN, width=2.4)), row=1, col=1)
@@ -154,10 +131,11 @@ with t1:
     market.update_yaxes(title_text="Close", row=1, col=1)
     market.update_yaxes(title_text="Score", range=[-1, 1], row=2, col=1)
     market.update_yaxes(title_text="Posts", row=3, col=1)
-    st.plotly_chart(style(market, "Price and signal availability", 580), key="market")
+    st.plotly_chart(style(market, "Price and signal availability", 520), key="market")
     st.caption("Signals are plotted on the first session when they can be used. A blank score means no posts, not neutral sentiment.")
 
 with t2:
+    panel_bar("03", "Strategy monitor", "Simulated / no orders")
     equity = go.Figure([
         go.Scatter(x=result.index, y=result["equity"], name="Long/cash · net", line=dict(color=CYAN, width=2.4)),
         go.Scatter(x=result.index, y=result["benchmark"], name="Buy & hold · gross", line=dict(color=VIOLET, dash="dot", width=2)),
@@ -177,6 +155,7 @@ with t2:
     st.caption("Open positions at the end are marked to market, without assuming a final closing trade.")
 
 with t3:
+    panel_bar("04", "Data audit", "Aggregates only")
     a, b, c = st.columns(3)
     a.metric("Valid closes", f"{pq.accepted_rows:,}")
     b.metric("Unique usable posts", f"{sq.accepted_rows:,}")
@@ -191,6 +170,7 @@ with t3:
     b.download_button("Download daily sentiment", csv_bytes(daily.loc[start:end]), "daily_sentiment.csv", "text/csv")
 
 with t4:
+    panel_bar("05", "Model notes", "Versioned assumptions")
     st.markdown("""
 **1 · Score:** Apply VADER to English texts and deduplicate identical normalised text in each UTC day.
 VADER is a lexicon baseline. Sarcasm, finance jargon, bots and ticker ambiguity can distort scores.
