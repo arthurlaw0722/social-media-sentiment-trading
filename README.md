@@ -8,6 +8,7 @@ A Streamlit portfolio project for testing whether aggregated public-discussion s
 | Market & sentiment | Interactive matched price, sentiment and post-count charts |
 | Backtest | Adjustable threshold, post floor and one-way trading cost; equity and drawdown versus gross buy & hold |
 | Signal test | Price-only trend vs. that same rule plus a fixed sentiment filter, on the last 30% of sessions |
+| BTC case | Frozen real-data ablation of market features, Reddit volume and polarity |
 | Data quality | Input validation, duplicate and rejection counts, per-session ledger and aggregate CSV exports |
 | Data sources | Deterministic synthetic demo or authorised CSV uploads; optional read-only Reddit importer |
 
@@ -66,6 +67,10 @@ The adjustable backtest is for exploration. **Signal test** asks a narrower ques
 - **Same execution:** decide at a close, execute at the next close, start flat at the evaluation boundary and charge both rules 10 bps per entry or exit. Use the final 30% of at least 80 supplied sessions; the earlier slice supplies context, not training. Neither rule uses the exploration sliders.
 - **Read the comparison:** net return, drawdown, exposure, entries, and the next gross returns of kept versus skipped covered opportunities. Different exposure can explain a result. The 20-opportunity total and five-per-group floors are diagnostics, not a statistical test; one narrow sample never proves edge.
 - **Audit:** export a numeric ledger with decision timestamps, positions, turnover and equity. Do not reuse inspected dates as a genuinely unseen test. Before a real case, pre-specify a ticker, periods, approved post source and missing-session policy. No real-market result is bundled.
+
+## Real data: BTC Reddit case
+
+[Read the case and reproduce the run](BTC_CASE.md). Across 143 historical holdout decisions, discussion count and stance changed the forecast rankings but not the long/cash positions. The static **BTC case** tab displays aggregate results separately from the adjustable simulator. It does not redistribute the archive or imply a live trading signal.
 
 ## Tests and deployment
 

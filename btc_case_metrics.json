@@ -1,0 +1,68 @@
+{
+  "protocol": "btc-usd-reddit-ablation-v1",
+  "source_days": 365,
+  "source_first": "2019-01-01",
+  "source_last": "2019-12-31",
+  "train_rows": 187,
+  "test_rows": 143,
+  "last_training_label_available": "2019-08-08T00:00:00+00:00",
+  "first_test_available": "2019-08-09T00:00:00+00:00",
+  "test_first_execution": "2019-08-10T00:00:00+00:00",
+  "test_last_exit": "2019-12-31T00:00:00+00:00",
+  "models": {
+    "market": {
+      "rank_ic": -0.26813093010276107,
+      "direction_accuracy": 0.42657342657342656,
+      "costs": {
+        "10": {
+          "net": -0.3645336761826842,
+          "drawdown": -0.42542163604657,
+          "exposure": 1.0,
+          "trade_sides": 1
+        },
+        "25": {
+          "net": -0.36548782982204975,
+          "drawdown": -0.42542163604657035,
+          "exposure": 1.0,
+          "trade_sides": 1
+        }
+      }
+    },
+    "market_and_social_count": {
+      "rank_ic": -0.11016448340392,
+      "direction_accuracy": 0.42657342657342656,
+      "costs": {
+        "10": {
+          "net": -0.3645336761826842,
+          "drawdown": -0.42542163604657,
+          "exposure": 1.0,
+          "trade_sides": 1
+        },
+        "25": {
+          "net": -0.36548782982204975,
+          "drawdown": -0.42542163604657035,
+          "exposure": 1.0,
+          "trade_sides": 1
+        }
+      }
+    },
+    "market_count_and_sentiment": {
+      "rank_ic": -0.08531140221281065,
+      "direction_accuracy": 0.42657342657342656,
+      "costs": {
+        "10": {
+          "net": -0.3645336761826842,
+          "drawdown": -0.42542163604657,
+          "exposure": 1.0,
+          "trade_sides": 1
+        },
+        "25": {
+          "net": -0.36548782982204975,
+          "drawdown": -0.42542163604657035,
+          "exposure": 1.0,
+          "trade_sides": 1
+        }
+      }
+    }
+  }
+}

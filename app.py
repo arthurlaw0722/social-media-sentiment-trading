@@ -1,5 +1,7 @@
 """Pulse Terminal — social-sentiment research in Streamlit."""
 from hashlib import sha256
+import json
+from pathlib import Path
 
 import pandas as pd
 import plotly.graph_objects as go
@@ -117,7 +119,7 @@ if result["market_return"].abs().max() > .33:
 
 render_metrics(result, summary)
 
-t1, t2, t5, t3, t4 = st.tabs(["Market & sentiment", "Backtest", "Signal test", "Data quality & exports", "Methodology"])
+t1, t2, t5, t6, t3, t4 = st.tabs(["Market & sentiment", "Backtest", "Signal test", "BTC case", "Data quality & exports", "Methodology"])
 with t1:
     panel_bar("01", "Market tape", "DAILY CLOSE / SENTIMENT / VOLUME")
     render_telemetry(result, threshold, int(min_posts), int(cost))
@@ -207,6 +209,31 @@ with t5:
                 "Use a new, frozen window before drawing a real-market conclusion."
             )
         st.download_button("Download comparison ledger", csv_bytes(l), "signal_check_ledger.csv", "text/csv")
+
+with t6:
+    panel_bar("07", "BTC / Reddit historical case", "2019 ARCHIVE / REAL DATA")
+    st.markdown("**No demonstrated trading benefit.** Sentiment changed the ranking of forecasts, "
+                "but did not change a single position in this holdout.")
+    case = json.loads(Path(__file__).with_name("btc_case_metrics.json").read_text(encoding="utf-8"))
+    st.caption(f"{case['train_rows']} training rows · {case['test_rows']} evaluation rows · "
+               f"{case['test_first_execution'][:10]} to {case['test_last_exit'][:10]} UTC · "
+               "Frozen aggregate study, separate from uploads and the synthetic demo.")
+    names = {"market": "Price + market volume", "market_and_social_count": "+ Reddit discussion count",
+             "market_count_and_sentiment": "+ Reddit net stance"}
+    lines = []
+    for key, name in names.items():
+        row = case["models"][key]
+        lines.append({"Model": name, "Rank IC":row["rank_ic"],
+                      "Direction accuracy":row["direction_accuracy"],
+                      "Net · 10 bps":row["costs"]["10"]["net"], "Net · 25 bps":row["costs"]["25"]["net"],
+                      "Long exposure":row["costs"]["10"]["exposure"]})
+    st.dataframe(pd.DataFrame(lines).set_index("Model").style.format({
+        "Rank IC":"{:+.3f}", "Direction accuracy":"{:.1%}", "Net · 10 bps":"{:+.2%}",
+        "Net · 25 bps":"{:+.2%}", "Long exposure":"{:.0%}"}))
+    st.caption("All models stayed long throughout, so they performed like buy-and-hold with one entry fee. "
+               "This does not test CryptoBERT or establish performance in another period.")
+    st.markdown("[Study and reproduction](https://github.com/arthurlaw0722/social-media-sentiment-trading/blob/main/BTC_CASE.md) · "
+                "[Qokka source and license](https://github.com/Qokka/crypto-sentiment-data/tree/ee96212e68e1796b8bb14cdae7e7bacf6d78eed0)")
 
 with t3:
     panel_bar("04", "Data audit", "Aggregates only")
