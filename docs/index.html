@@ -4,29 +4,25 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="color-scheme" content="dark">
-<meta name="description" content="Pulse Terminal: a market research terminal for testing what social sentiment adds beyond price and volume.">
+<meta name="description" content="Pulse Terminal. Compare price and sentiment research across the BTC archive and a labelled equities demo.">
 <title>Pulse Terminal | Sentiment Research</title>
-<link rel="stylesheet" href="pulse.css">
-<script defer src="pulse.js"></script>
+<link rel="stylesheet" href="pulse.css?v=tape2">
+<script defer src="pulse.js?v=tape2"></script>
 </head>
 <body>
-<a href="#terminal" class="skip">Skip to terminal</a>
+<a href="#terminal" class="skip">Skip to market terminal</a>
 <header class="appbar">
- <a href="#terminal" class="brand"><span class="mark" aria-hidden="true"><svg width="32" height="32" viewBox="0 0 32 32"><path d="M3 19h5l3-10 5 15 5-17 3 12h5" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg></span><span><strong>Pulse</strong> Terminal</span></a>
- <nav aria-label="Primary"><a href="#terminal">Terminal</a><a href="#data">Data</a><a href="#method">Method</a></nav>
- <a class="code" href="https://github.com/arthurlaw0722/social-media-sentiment-trading">Source <span aria-hidden="true">↗︎</span></a>
+ <a href="#terminal" class="brand"><span class="mark" aria-hidden="true"><svg width="26" height="26" viewBox="0 0 32 32"><path d="M3 19h5l3-10 5 15 5-17 3 12h5" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg></span><span><strong>PULSE</strong> <span class="brand-sub">TERMINAL</span></span></a>
+ <nav aria-label="Primary"><a class="active" href="#terminal">Terminal</a><a href="#data">Data</a><a href="#method">Method</a></nav>
+ <div class="nav-end"><span class="offline mono">REPLAY / OFFLINE</span><a class="code" href="https://github.com/arthurlaw0722/social-media-sentiment-trading">Source ↗︎</a></div>
 </header>
 <main id="terminal">
- <section class="desk-head" aria-labelledby="page-title">
-  <div><p class="mono eyebrow"><span class="beacon"></span> MARKET RESEARCH LAB</p><h1 id="page-title">Is sentiment worth the signal?</h1><p class="subtitle">Compare what the market already says with what social discussion adds.</p></div>
+ <section class="tape-head" aria-label="Active instrument">
   <div class="mode">
-   <span class="mono mode-label">RESEARCH MODE</span>
    <div class="segmented" role="group" aria-label="Asset class"><button type="button" id="mode-btc" aria-pressed="true" data-mode="btc">Crypto</button><button type="button" id="mode-equity" aria-pressed="false" data-mode="equity">US equities</button></div>
+   <div class="ribbon"><h1 class="asset" id="asset-symbol">BTC<span>/USD</span></h1><span class="badge" id="evidence-badge">HISTORICAL ARCHIVE</span></div>
   </div>
- </section>
- <section class="ribbon" aria-label="Active dataset">
-  <div class="instrument"><span class="asset" id="asset-symbol">BTC<span>/USD</span></span><span class="badge" id="evidence-badge">HISTORICAL ARCHIVE</span></div>
-  <div id="sample-date" class="mono source-date">2019 holdout · UTC</div><span class="offline mono">RESEARCH ONLY / NO LIVE FEED</span>
+  <div id="sample-date" class="mono source-date">2019 holdout · UTC</div>
  </section>
  <ul class="tape" id="stats" aria-label="Key metrics"></ul>
  <section class="work" aria-label="Active study">
@@ -34,36 +30,37 @@
    <div class="plot-head"><div><span id="plot-kicker" class="mono eyebrow">MODEL COMPARISON</span><h2 id="plot-title">Holdout forecast ranking</h2></div><div id="chart-controls" class="segmented" role="group" aria-label="Chart view"></div></div>
    <div id="graph" class="graph" aria-live="polite">Loading research snapshot…</div>
    <figcaption id="chart-caption"></figcaption>
+   <div class="result-head"><h2>Strategy comparison</h2><span class="mono">SAME WINDOW / SAME COST ASSUMPTIONS</span></div>
    <div id="result-table" class="result-table"></div>
   </figure>
-  <aside class="verdict" aria-labelledby="verdict-title">
-   <p class="mono eyebrow">RESEARCH VERDICT</p><h2 id="verdict-title">No change in positions.</h2>
-   <p id="verdict-text"></p>
+  <div class="verdict" aria-labelledby="verdict-title">
+   <p class="mono eyebrow">DESK NOTE</p>
+   <div><h2 id="verdict-title">No change in positions.</h2><p id="verdict-text"></p></div>
    <dl id="readout"></dl>
    <a id="case-link" class="text-link" href="https://github.com/arthurlaw0722/social-media-sentiment-trading/blob/main/BTC_CASE.md">Read the BTC case →</a>
-  </aside>
+  </div>
  </section>
  <p id="load-error" class="load-error" role="alert" hidden></p>
- <noscript><p>This preview uses JavaScript to draw Python-exported results. Read the <a href="https://github.com/arthurlaw0722/social-media-sentiment-trading/blob/main/BTC_CASE.md">reproducible BTC case on GitHub</a>.</p></noscript>
+ <noscript><p>This preview uses JavaScript to draw Python-exported results. <a href="https://github.com/arthurlaw0722/social-media-sentiment-trading/blob/main/BTC_CASE.md">Read the BTC case on GitHub.</a></p></noscript>
  <section id="data" class="lower">
-  <div class="lower-head"><p class="mono eyebrow">01 / DATA</p><h2>Know what fed the chart.</h2></div>
+  <div class="lower-head"><p class="mono eyebrow">DATA REGISTER</p><h2>Sources</h2></div>
   <div class="lower-body">
-   <div class="table-scroll"><table class="register"><thead><tr><th scope="col">Input</th><th scope="col">Current state</th><th scope="col">Use</th></tr></thead><tbody>
-    <tr><th scope="row">BTC / Reddit</th><td><span class="flag real">ARCHIVED</span></td><td>2019 aggregated discussion count and polarity. Public preview shows study statistics only, not source rows.</td></tr>
-    <tr><th scope="row">US equities demo</th><td><span class="flag sim">SYNTHETIC</span></td><td>Generated closes and posts for testing the pipeline. Not NVDA or a real trade result.</td></tr>
-    <tr><th scope="row">Social API</th><td><span class="flag">NOT CONNECTED</span></td><td>Later, an authorised provider feeds UTC-timestamped posts and availability metadata into a separate Python ingestion job.</td></tr>
+   <div class="table-scroll"><table class="register"><thead><tr><th scope="col">Input</th><th scope="col">State</th><th scope="col">Scope</th></tr></thead><tbody>
+    <tr><th scope="row">BTC / Reddit</th><td><span class="flag real">ARCHIVED</span></td><td>2019 aggregated discussion count and polarity. Study statistics only; no source rows.</td></tr>
+    <tr><th scope="row">US equities</th><td><span class="flag sim">SYNTHETIC</span></td><td>Generated closes and posts. Not NVDA or a live trade result.</td></tr>
+    <tr><th scope="row">Social API</th><td><span class="flag">OFFLINE</span></td><td>No provider is connected. The future ingestion interface uses separate publication and availability times.</td></tr>
    </tbody></table></div>
-   <div class="downloads"><a href="data/demo-prices.csv" download>Sample price CSV ↓</a><a href="data/demo-posts.csv" download>Sample posts CSV ↓</a><a href="data/research.json" download>Research snapshot JSON ↓</a></div>
+   <div class="downloads"><a href="data/demo-prices.csv" download>Sample prices ↓</a><a href="data/demo-posts.csv" download>Sample posts ↓</a><a href="data/research.json" download>Research snapshot ↓</a></div>
   </div>
  </section>
  <section id="method" class="lower">
-  <div class="lower-head"><p class="mono eyebrow">02 / METHOD</p><h2>From post to test.</h2></div>
+  <div class="lower-head"><p class="mono eyebrow">RESEARCH PROTOCOL</p><h2>Method</h2></div>
   <div class="lower-body">
-   <ol class="pipeline"><li><b>01 / Ingest</b><p>One authorised source per run. Keep publication time and first availability separate; credentials remain server-side.</p></li><li><b>02 / Align</b><p>Filter duplicates, track missing coverage and map completed time buckets to eligible sessions. BTC uses UTC; equities use their own session schedule.</p></li><li><b>03 / Evaluate</b><p>Python compares price-only with price plus social inputs on the same window, including costs. No calculation engine is duplicated in this browser.</p></li><li><b>04 / Publish</b><p>The engine exports a versioned research snapshot. This site reads and plots it. No orders, automatic tuning or live account access.</p></li></ol>
-   <div class="downloads"><a href="https://github.com/arthurlaw0722/social-media-sentiment-trading#run-locally">Run the Python workspace ↗︎</a><a href="https://github.com/arthurlaw0722/social-media-sentiment-trading/blob/main/BTC_CASE.md">Read the study protocol ↗︎</a></div>
+   <ol class="pipeline"><li><b>Ingest</b><p>Use one authorised source per run. Keep publication and first availability separate.</p></li><li><b>Align</b><p>Map completed time buckets to eligible sessions and leave missing coverage visible.</p></li><li><b>Evaluate</b><p>Compare price-only and price-plus-social on the same dates after costs.</p></li><li><b>Publish</b><p>Python exports a versioned snapshot. The browser only displays results.</p></li></ol>
+   <div class="downloads"><a href="https://github.com/arthurlaw0722/social-media-sentiment-trading#run-locally">Python workspace ↗︎</a><a href="https://github.com/arthurlaw0722/social-media-sentiment-trading/blob/main/BTC_CASE.md">BTC protocol ↗︎</a></div>
   </div>
  </section>
- <footer><span>Pulse Terminal / Independent research preview</span><span>Historical simulations do not establish future performance.</span><a href="#terminal">Back to top ↑</a></footer>
+ <footer><span>Pulse Terminal / Research preview</span><span>Historical results, not a live signal.</span><a href="#terminal">Top ↑</a></footer>
 </main>
 </body>
 </html>
