@@ -7,6 +7,8 @@ import streamlit as st
 from plotly.subplots import make_subplots
 
 from engine import DataError, demo_csvs, load_posts, load_prices, metrics, run_backtest, score_posts
+from experiment import (COST_BPS, MIN_COVERED_OPPORTUNITIES, MIN_PER_GROUP, MIN_POSTS, MOMENTUM_LOOKBACK,
+                        RULESET, SENTIMENT_THRESHOLD, evaluate)
 from terminal_ui import panel_bar, render_header, render_metrics, render_telemetry
 
 st.set_page_config(page_title="Pulse Terminal | Sentiment Research", page_icon="📡", layout="wide")
@@ -115,7 +117,7 @@ if result["market_return"].abs().max() > .33:
 
 render_metrics(result, summary)
 
-t1, t2, t3, t4 = st.tabs(["Market & sentiment", "Backtest", "Data quality & exports", "Methodology"])
+t1, t2, t5, t3, t4 = st.tabs(["Market & sentiment", "Backtest", "Signal test", "Data quality & exports", "Methodology"])
 with t1:
     panel_bar("01", "Market tape", "DAILY CLOSE / SENTIMENT / VOLUME")
     render_telemetry(result, threshold, int(min_posts), int(cost))
@@ -153,6 +155,58 @@ with t2:
     sh = summary["sharpe"]
     c.metric("Sharpe (zero risk-free)", "N/A" if sh is None else f"{sh:.2f}")
     st.caption("Open positions at the end are marked to market, without assuming a final closing trade.")
+
+with t5:
+    panel_bar("06", "Does sentiment add anything?", RULESET)
+    st.markdown("**Price trend vs. the same rule with a sentiment filter.**")
+    st.caption(
+        "Fixed protocol, separate from your strategy sliders and research date range. "
+        "The first 70% of the uploaded history supplies context only; both rules start flat in the final 30%."
+    )
+    if mode == "Synthetic demo":
+        st.info("Synthetic run: test the workflow, not whether the signal works in a real market.")
+    try:
+        lab = evaluate(prices, daily)
+    except DataError as e:
+        st.warning(str(e))
+    else:
+        l = lab.ledger
+        st.caption(
+            f"{l.index[0]:%Y-%m-%d} to {l.index[-1]:%Y-%m-%d} · "
+            f"{len(l):,} evaluation sessions · {lab.warmup_sessions:,} earlier sessions · {COST_BPS} bps per trade side."
+        )
+        chart = go.Figure([
+            go.Scatter(x=l.index, y=l["baseline_equity"], name="Price trend", line=dict(color=SLATE, width=2)),
+            go.Scatter(x=l.index, y=l["sentiment_equity"], name="Price trend + sentiment", line=dict(color=CYAN, width=2.4))
+        ])
+        chart.update_yaxes(title_text="Value of 1 starting unit")
+        st.plotly_chart(style(chart, "Final period · after costs", 370), key="signal_check")
+        table = lab.summary.copy()
+        spread = float(table["Net return"].iloc[1]-table["Net return"].iloc[0])
+        st.markdown(f"**Net return difference: {spread * 100:+.2f} percentage points**")
+        st.dataframe(table.style.format({"Net return":"{:+.2%}","Max drawdown":"{:.2%}","Exposure":"{:.1%}","Entries":"{:.0f}"}))
+        st.caption("A smaller drawdown or higher net return might come from holding more cash. Exposure is shown so those are not confused with prediction quality.")
+        total=lab.kept_sessions+lab.vetoed_sessions
+        if total<MIN_COVERED_OPPORTUNITIES or min(lab.kept_sessions,lab.vetoed_sessions)<MIN_PER_GROUP:
+            st.warning(f"Inconclusive: {total} covered price-long opportunities had a measurable next return "
+                       f"({lab.kept_sessions} kept, {lab.vetoed_sessions} vetoed). "
+                       f"Use at least {MIN_COVERED_OPPORTUNITIES} in total and {MIN_PER_GROUP} per group as screening floors.")
+        else:
+            st.caption(f"On covered price-long opportunities, the following gross return averaged "
+                       f"{lab.kept_mean_return:+.2%} when exposure was allowed (n={lab.kept_sessions}) and "
+                       f"{lab.vetoed_mean_return:+.2%} when vetoed (n={lab.vetoed_sessions}). "
+                       "Descriptive comparison, not a significance test.")
+        with st.expander("Read the frozen protocol"):
+            st.markdown(
+                f"- Base rule: long if the trailing {MOMENTUM_LOOKBACK}-session price change is positive.\n"
+                f"- Filter: with at least {MIN_POSTS} aligned posts, stay long only if mean sentiment is above "
+                f"{SENTIMENT_THRESHOLD:.2f}. With fewer posts, follow the price rule unchanged.\n"
+                "- Decide at one close, trade at the following close, and earn the subsequent close-to-close return. "
+                "Open positions are not forced to liquidate at the end.\n"
+                "- A chronological slice is not proof of an unseen test if these dates have already been inspected. "
+                "Use a new, frozen window before drawing a real-market conclusion."
+            )
+        st.download_button("Download comparison ledger", csv_bytes(l), "signal_check_ledger.csv", "text/csv")
 
 with t3:
     panel_bar("04", "Data audit", "Aggregates only")

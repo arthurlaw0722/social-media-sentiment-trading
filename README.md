@@ -7,6 +7,7 @@ A Streamlit portfolio project for testing whether aggregated public-discussion s
 | --- | --- |
 | Market & sentiment | Interactive matched price, sentiment and post-count charts |
 | Backtest | Adjustable threshold, post floor and one-way trading cost; equity and drawdown versus gross buy & hold |
+| Signal test | Price-only trend vs. that same rule plus a fixed sentiment filter, on the last 30% of sessions |
 | Data quality | Input validation, duplicate and rejection counts, per-session ledger and aggregate CSV exports |
 | Data sources | Deterministic synthetic demo or authorised CSV uploads; optional read-only Reddit importer |
 
@@ -54,7 +55,17 @@ The default output, `exports/reddit_posts.csv`, is ignored by Git. Do not redist
 4. Apply one-way cost at every entry and exit: `(1 + prior_position × market_return) × (1 − cost) − 1`. Mark open positions to market at the end without forced liquidation. Buy & hold is gross over the same window.
 5. Sharpe uses a zero risk-free rate and the selected 252 or 365 periods. It is undefined for near-zero variability. Drawdown is relative to peak net equity.
 
-There is no parameter optimisation, live price feed, broker integration, or claim of out-of-sample validity. Lock parameters before testing unseen periods. Check corporate actions, missing sessions, upstream data handling, and licensing. Raw text is not displayed or exported. Uploaded data is processed by the Streamlit host, so do not upload confidential or unauthorised material.
+There is no parameter optimisation, live price feed, broker integration, or claim of out-of-sample validity from the interactive backtest. Lock parameters before testing unseen periods. Check corporate actions, missing sessions, upstream data handling, and licensing. Raw text is not displayed or exported. Uploaded data is processed by the Streamlit host, so do not upload confidential or unauthorised material.
+
+## Signal test
+
+The adjustable backtest is for exploration. **Signal test** asks a narrower question: does adding sentiment change the result of the same price rule?
+
+- **Price trend:** long when the last five-session price change is positive.
+- **With sentiment:** use the same rule. When at least three already-available posts have a mean VADER score at or below 0.20, stay in cash instead. Missing or sparse posts do not veto the price rule.
+- **Same execution:** decide at a close, execute at the next close, start flat at the evaluation boundary and charge both rules 10 bps per entry or exit. Use the final 30% of at least 80 supplied sessions; the earlier slice supplies context, not training. Neither rule uses the exploration sliders.
+- **Read the comparison:** net return, drawdown, exposure, entries, and the next gross returns of kept versus skipped covered opportunities. Different exposure can explain a result. The 20-opportunity total and five-per-group floors are diagnostics, not a statistical test; one narrow sample never proves edge.
+- **Audit:** export a numeric ledger with decision timestamps, positions, turnover and equity. Do not reuse inspected dates as a genuinely unseen test. Before a real case, pre-specify a ticker, periods, approved post source and missing-session policy. No real-market result is bundled.
 
 ## Tests and deployment
 
@@ -71,6 +82,7 @@ For [Streamlit Community Cloud](https://docs.streamlit.io/deploy/streamlit-commu
 | --- | --- |
 | `app.py` | Streamlit UI, charts and export |
 | `engine.py` | Validation, NLP, time alignment and simulation |
+| `experiment.py` | Frozen chronological price-only vs. price-plus-sentiment comparison |
 | `terminal_ui.py` | Continuous market tape and inline latest-session signal |
 | `reddit_import.py` | Optional local Reddit API import |
 | `tests/` | Regression and UI tests |
