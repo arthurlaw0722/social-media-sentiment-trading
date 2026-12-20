@@ -1,6 +1,8 @@
 # Pulse Terminal
 ### Social media sentiment × market research
 
+**[Open Pulse Terminal](https://arthurlaw0722.github.io/social-media-sentiment-trading/)** · [BTC research case](BTC_CASE.md) · [Web architecture and data contract](WEB_PREVIEW.md)
+
 A Streamlit portfolio project for testing whether aggregated public-discussion sentiment preceded price returns in a given sample. The long/cash simulation exposes its signal and execution ledger. It does not place orders or provide investment advice.
 
 | Workspace | What works |
@@ -13,6 +15,12 @@ A Streamlit portfolio project for testing whether aggregated public-discussion s
 | Data sources | Deterministic synthetic demo or authorised CSV uploads; optional read-only Reddit importer |
 
 The screen borrows the time-aligned chart hierarchy of [TradingView layouts](https://www.tradingview.com/support/solutions/43000746975-tradingview-layouts-a-quick-guide/) and the panel and shared-hover patterns of [Grafana dashboards](https://grafana.com/docs/grafana/latest/visualizations/dashboards/build-dashboards/modify-dashboard-settings/). The UI and code are original.
+
+## Web preview
+
+The [public browser version](https://arthurlaw0722.github.io/social-media-sentiment-trading/) includes a real historical BTC aggregate case, a labelled synthetic equity mode, a cost sensitivity toggle, and the data-to-results workflow. It is read-only, with no social accounts or live feeds connected. The browser does not run a second calculation engine.
+
+Regenerate static outputs with `python export_web.py`. To test locally, run `python -m http.server 8000 --directory docs` and open `http://localhost:8000/`. The interactive CSV research workspace remains Streamlit.
 
 ## Run locally
 
