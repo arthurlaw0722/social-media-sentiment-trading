@@ -1,7 +1,11 @@
 # Pulse Terminal web preview
 
-The GitHub Pages interface is a read-only review build. The browser draws
-curves and switches views; it does not score posts, optimise models or place orders.
+GitHub Pages hosts two separate views:
+
+- Dashboard (`docs/index.html`): React, Tailwind CSS, shadcn/ui, Lucide and Recharts. A seeded fixture supplies five-minute prices, sentiment, counts and sample events. Its JavaScript only derives display metrics from the fixture; it does not replace the Python research engine.
+- Research (`docs/research.html`): the existing read-only view of Python-exported research results and downloads. No page scores live posts, optimises models or places orders.
+
+The dashboard marks the feed as demo replay and the upstream APIs as disconnected. A production adapter would need timestamped quotes, available-at timestamps, sentiment and source provenance, included/excluded counts, catalyst events and sample coverage; it must keep credentials server-side. It should supply an exchange calendar for equities and UTC buckets for crypto.
 
 ```text
 Approved provider (future) --> local Python ingestion --> validated inputs

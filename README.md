@@ -1,7 +1,7 @@
 # Pulse Terminal
 ### Social media sentiment × market research
 
-**[Open Pulse Terminal](https://arthurlaw0722.github.io/social-media-sentiment-trading/)** · [BTC research case](BTC_CASE.md) · [Web architecture and data contract](WEB_PREVIEW.md)
+**[Open Pulse Terminal](https://arthurlaw0722.github.io/social-media-sentiment-trading/)** · [Historical research workbench](https://arthurlaw0722.github.io/social-media-sentiment-trading/research.html) · [BTC research case](BTC_CASE.md) · [Web architecture and data contract](WEB_PREVIEW.md)
 
 A Streamlit portfolio project for testing whether aggregated public-discussion sentiment preceded price returns in a given sample. The long/cash simulation exposes its signal and execution ledger. It does not place orders or provide investment advice.
 
@@ -18,9 +18,9 @@ The screen borrows the time-aligned chart hierarchy of [TradingView layouts](htt
 
 ## Web preview
 
-The [public browser version](https://arthurlaw0722.github.io/social-media-sentiment-trading/) includes a real historical BTC aggregate case, a labelled synthetic equity mode, a cost sensitivity toggle, and the data-to-results workflow. It is read-only, with no social accounts or live feeds connected. The browser does not run a second calculation engine.
+The dashboard is a React preview: BTC, ETH, NVDA and TSLA, four timeframes, a dual-axis price/sentiment chart, an event feed and a keyword heatmap. All dashboard prices, posts and scores are synthetic. No live accounts, streams, or trades are connected. The separate [research workbench](https://arthurlaw0722.github.io/social-media-sentiment-trading/research.html) still shows the real historical BTC aggregate case, synthetic equity experiment and cost toggle.
 
-Regenerate static outputs with `python export_web.py`. To test locally, run `python -m http.server 8000 --directory docs` and open `http://localhost:8000/`. The interactive CSV research workspace remains Streamlit.
+For the dashboard source, use `cd web && npm ci && npm test && npm run dev`. Run `npm run publish:pages` from `web/` to regenerate the checked-in Pages dashboard assets. Regenerate Python research outputs separately with `python export_web.py`. The interactive CSV research workspace remains Streamlit.
 
 ## Run locally
 
