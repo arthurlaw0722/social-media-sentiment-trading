@@ -6,7 +6,8 @@
     "test": "node --test",
     "dev": "vite",
     "build": "vite build",
-    "publish:pages": "node publish.mjs"
+    "publish:pages": "node publish.mjs",
+    "typecheck": "tsc --noEmit"
   },
   "type": "module",
   "dependencies": {
@@ -22,7 +23,11 @@
   },
   "devDependencies": {
     "@tailwindcss/vite": "4.3.5",
+    "@types/node": "26.6.12",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
     "tailwindcss": "4.3.5",
+    "typescript": "7.1.2",
     "vite": "8.4.5"
   },
   "private": true

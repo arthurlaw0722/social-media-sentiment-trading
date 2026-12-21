@@ -18,9 +18,9 @@ The screen borrows the time-aligned chart hierarchy of [TradingView layouts](htt
 
 ## Web preview
 
-The dashboard is a React preview: BTC, ETH, NVDA and TSLA, four timeframes, a dual-axis price/sentiment chart, an event feed and a keyword heatmap. All dashboard prices, posts and scores are synthetic. No live accounts, streams, or trades are connected. The separate [research workbench](https://arthurlaw0722.github.io/social-media-sentiment-trading/research.html) still shows the real historical BTC aggregate case, synthetic equity experiment and cost toggle.
+The **Market Pulse** dashboard is an interactive TypeScript/React simulator for BTC, ETH, SOL, NVDA and TSLA. Change the timeframe, combine source and keyword filters, click a catalyst to locate its exact timestamp, or toggle the post filter to recompute sentiment and volume. **Historical research** opens a seven-day lead–lag and strategy simulation. Prices and posts are seeded, not live; simulated returns are not evidence of a trading edge. The [Python research workbench](https://arthurlaw0722.github.io/social-media-sentiment-trading/research.html) still shows the historical BTC aggregate case, synthetic equity experiment and cost toggle.
 
-For the dashboard source, use `cd web && npm ci && npm test && npm run dev`. Run `npm run publish:pages` from `web/` to regenerate the checked-in Pages dashboard assets. Regenerate Python research outputs separately with `python export_web.py`. The interactive CSV research workspace remains Streamlit.
+For the dashboard source, use `cd web && npm ci && npm run typecheck && npm test && npm run dev`. Run `npm run publish:pages` from `web/` to regenerate the checked-in Pages dashboard assets. Regenerate Python research outputs separately with `python export_web.py`. The interactive CSV research workspace remains Streamlit.
 
 ## Run locally
 

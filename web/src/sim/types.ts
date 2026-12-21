@@ -1,0 +1,41 @@
+export type Platform = 'X' | 'Reddit'
+export type PlatformFilter = 'All' | Platform
+export const ASSETS = {
+  BTC: { name:'Bitcoin', market:'Crypto', base:96780, seed:31, mark:'₿', bias:6, vol:0.0018, tags:['ETF','Breakout','WhaleAlert','FUD','Liquidations','Regulation','HODL','RiskOn'] },
+  ETH: { name:'Ethereum', market:'Crypto', base:2680, seed:73, mark:'Ξ', bias:1, vol:0.0024, tags:['Layer2','GasFees','Staking','Breakout','ETF','WhaleAlert','FUD','Upgrade'] },
+  SOL: { name:'Solana', market:'Crypto', base:185, seed:99, mark:'◎', bias:9, vol:0.0032, tags:['WhaleAlert','Memecoins','DEX','NetworkLoad','Breakout','FUD','Staking','Airdrop'] },
+  NVDA:{ name:'NVIDIA', market:'US Equities', base:135.4, seed:119, mark:'N', bias:4, vol:0.0016, tags:['Earnings','AIChips','Guidance','Breakout','Margins','DataCenter','Valuation','Options'] },
+  TSLA:{ name:'Tesla', market:'US Equities', base:354.2, seed:209, mark:'T', bias:-5, vol:0.0026, tags:['Deliveries','Margins','Options','FUD','Breakout','Demand','Guidance','EV'] },
+} as const
+export type Symbol = keyof typeof ASSETS
+export type Asset = typeof ASSETS[Symbol]
+export const RANGE = { '1H':{hours:1,buckets:1}, '4H':{hours:4,buckets:2}, '24H':{hours:24,buckets:6}, '7D':{hours:168,buckets:24} } as const
+export type Timeframe = keyof typeof RANGE
+export const STEP = 5*60_000
+export const HOUR = 12*STEP
+export const DAY = 24*HOUR
+export const AS_OF = Date.UTC(2025,1,14,20,30)
+export interface Post {
+  platform: Platform
+  tag: string
+  score: number
+  credibility: number
+  cashtags: readonly string[]
+}
+export interface Event extends Post {
+  id:string
+  time:number
+  author:string
+  text:string
+  confidence:number
+}
+export interface Bucket {
+  time:number
+  price:number|null
+  posts:Post[]
+  events:Event[]
+}
+export interface Simulation {
+  asset:Asset
+  buckets:Bucket[]
+}

@@ -2,7 +2,7 @@
 
 GitHub Pages hosts two separate views:
 
-- Dashboard (`docs/index.html`): React, Tailwind CSS, shadcn/ui, Lucide and Recharts. A seeded fixture supplies five-minute prices, sentiment, counts and sample events. Its JavaScript only derives display metrics from the fixture; it does not replace the Python research engine.
+- Dashboard (`docs/index.html`): React, Tailwind CSS, shadcn/ui, Lucide and Recharts. The TypeScript simulator generates seeded prices and individual posts and computes its own display metrics and demo research in the browser. It does not replace the Python research engine.
 - Research (`docs/research.html`): the existing read-only view of Python-exported research results and downloads. No page scores live posts, optimises models or places orders.
 
 The dashboard marks the feed as demo replay and the upstream APIs as disconnected. A production adapter would need timestamped quotes, available-at timestamps, sentiment and source provenance, included/excluded counts, catalyst events and sample coverage; it must keep credentials server-side. It should supply an exchange calendar for equities and UTC buckets for crypto.
@@ -16,6 +16,13 @@ Approved provider (future) --> local Python ingestion --> validated inputs
                                                         |
                                          docs/data/research.json --> HTML
 ```
+
+## Client-side feature and execution contracts
+
+- The chart aggregates five-minute observations into 5 / 10 / 30 / 120-minute buckets for 1H / 4H / 24H / 7D. The headline index is the included-post-weighted mean of the selected window. EMA spans map to 12 and 288 five-minute intervals; for a bucket of size k the effective alpha is `1 - (1 - alpha)^k`. Warm-up uses earlier observations; the UI does not refill empty sentiment buckets with neutral.
+- The current-hour volume Z-score uses the preceding seven same-UTC-hour observations and their **sample** standard deviation; it is undefined when the baseline is constant. This is a trailing one-hour metric regardless of chart window, but filtering spam changes both current and reference volumes. Flag any post with four or more cashtags, or credibility below 0.35. Source and keyword filters narrow catalysts, not aggregate sentiment.
+- The research dialog uses the latest seven replay days for the selected asset and spam setting regardless of chart range. Pearson pairs the preceding hourly sentiment with the subsequent one-hour close-to-close return, using contiguous quotes only. For the strategy, a signal at t fills at t+1h and exits at t+2h, only across quoted hourly boundaries. Net trade growth is `(exit / entry) × (1 - 0.001)^2`; buy & hold is net of the same two fees across its entire horizon, including closures. Sharpe is non-annualized mean divided by sample standard deviation of eligible hourly strategy returns, including zero returns in cash. Win rate uses completed trades after fees.
+- Prices, post scores, author credibility and catalysts are generated independently of any live provider. The equity replay uses a fixed winter Mon–Fri regular-session convention, not a production exchange calendar.
 
 ## Provider boundary
 

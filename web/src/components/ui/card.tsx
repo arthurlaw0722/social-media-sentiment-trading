@@ -1,5 +1,5 @@
 import * as React from "react"
-import { cn } from "../../cn.js"
+import { cn } from "../../cn.ts"
 
 function Card({ className, ...props }: React.ComponentProps<"div">) {
   return (

@@ -1,0 +1,206 @@
+import React,{useEffect,useMemo,useRef,useState,type CSSProperties,type ReactNode} from 'react'
+import {createRoot} from 'react-dom/client'
+import {type LucideIcon,Activity,AudioLines,ChartNoAxesCombined,CircleHelp,ExternalLink,Layers3,MessageSquare,Radio,ShieldCheck,Zap} from 'lucide-react'
+import {Area,CartesianGrid,ComposedChart,Line,ReferenceDot,ReferenceLine,ResponsiveContainer,Tooltip,XAxis,YAxis} from 'recharts'
+import {Card} from './components/ui/card.tsx'
+import {Select,SelectContent,SelectItem,SelectTrigger,SelectValue} from './components/ui/select.tsx'
+import {ASSETS,AS_OF,RANGE,type Asset,type Symbol,type Event,type PlatformFilter,type Timeframe} from './sim/types.ts'
+import {computeFeatures,makeView,matchingEvents,type View,type Frame} from './sim/features.ts'
+import {makeSimulation} from './sim/scenario.ts'
+import {runResearch} from './sim/research.ts'
+import {ResearchDialog} from './components/ResearchDialog.tsx'
+import './style.css'
+
+const timeFmt=new Intl.DateTimeFormat('en-GB',{timeZone:'UTC',hour:'2-digit',minute:'2-digit',hourCycle:'h23'})
+const dayFmt=new Intl.DateTimeFormat('en-GB',{timeZone:'UTC',day:'2-digit',month:'short'})
+const priceFmt=new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'})
+const compact=new Intl.NumberFormat('en-US',{notation:'compact',maximumFractionDigits:1})
+const num=new Intl.NumberFormat('en-US')
+const signed=(x:number|null,n=1)=>x==null?'—':(x>0?'+':'')+x.toFixed(n)
+const markTime=(t:number)=>timeFmt.format(t)
+const sourceTypes:PlatformFilter[]=['All','X','Reddit']
+function Range<T extends string>({value,onChange,options,label}:{value:T,onChange:(v:T)=>void,options:T[],label:string}) {
+ return <div role="group" aria-label={label} className="segmented">{options.map(o=><button key={o} type="button" aria-pressed={value===o} onClick={()=>onChange(o)}>{o}</button>)}</div>
+}
+function Gauge({value}:{value:number}) {
+ const circumference=2*Math.PI*29
+ const color=value>=55?'var(--up)':value<=45?'var(--down)':'var(--cyan)'
+ return <svg className="gauge" viewBox="0 0 76 76" aria-hidden="true" style={{color}}>
+  <circle cx="38" cy="38" r="29" fill="none" stroke="#243744" strokeWidth="4"/>
+  <circle cx="38" cy="38" r="29" fill="none" stroke="currentColor" strokeLinecap="round" strokeWidth="4" strokeDasharray={circumference} strokeDashoffset={circumference*(1-value/100)} transform="rotate(-90 38 38)" className="glow"/>
+  <text x="38" y="43" textAnchor="middle" fill="currentColor" fontSize="15">{value.toFixed(0)}</text>
+ </svg>
+}
+function Spark({rows,value}:{rows:Frame[],value:number}) {
+ const slice=rows.slice(-60), peak=Math.max(1,...slice.map(x=>Math.abs(x.momentum??0)))
+ const points=slice.map((x,i)=>[i*104/Math.max(1,slice.length-1),19-(x.momentum??0)/peak*15])
+ const path=points.map(([x,y],i)=>(i?'L':'M')+x.toFixed(2)+' '+y.toFixed(2)).join(' ')
+ return <svg className="spark" viewBox="0 0 104 38" aria-hidden="true"><path d="M0 19H104" stroke="#29404e" strokeDasharray="3 3"/><path d={path} fill="none" stroke={value>=0?'#10b981':'#f43f5e'} strokeWidth="1.6"/></svg>
+}
+function Metric({index,title,Icon,children,aside,foot,hint}:{index:string,title:string,Icon:LucideIcon,children:ReactNode,aside:ReactNode,foot:string,hint:string}) {
+ return <Card className="panel metric">
+  <div className="metric-label"><Icon size={15}/><span>{title}</span><span aria-hidden="true" className="metric-index">{index}</span></div>
+  <div className="metric-body"><div>{children}</div>{aside}</div>
+  <div className="metric-foot" title={hint}>{foot}</div>
+ </Card>
+}
+function ChartTip({row,minutes,event}:{row:Frame,minutes:number,event?:Event}) {
+ return <div className="chart-tip">
+ <div>{dayFmt.format(row.time)} · {markTime(row.time)} UTC</div>
+ {event&&<div className="tip-catalyst"><span>#{event.tag}</span><strong>{event.platform}</strong></div>}
+ <div><span>Price</span><strong>{row.price===null?'No quote':priceFmt.format(row.price)}</strong></div>
+ {row.priceTime!==null&&row.priceTime!==row.time&&<div><span>Last quote</span><strong>{markTime(row.priceTime)} UTC</strong></div>}
+ <div><span>Sentiment</span><strong>{row.sentiment===null?'No posts':row.sentiment.toFixed(1)+' / 100'}</strong></div>
+ <div><span>Posts / {minutes}m</span><strong>{num.format(row.posts)}</strong></div></div>
+}
+function Timeline({asset,range,data,visible,selected,eventFrame,onClear}:{
+ asset:Asset,range:Timeframe,data:View,visible:Set<string>,selected:Event|null,
+ eventFrame:Frame|undefined,onClear:()=>void
+}) {
+ const {quotes,start,end,events,rows}=data
+ const close=quotes.at(-1)?.price, first=quotes[0]?.price
+ const move=first!=null&&close!=null&&quotes.length>1?100*(close/first-1):null
+ const positives=quotes.flatMap(r=>r.price===null?[]:[r.price]), min=Math.min(...positives), max=Math.max(...positives)
+ const pad=quotes.length?Math.max(max-min,(min+max)*.002)*.19:1;
+ const [showMarks,setShowMarks]=useState(true)
+ const focusTip=useRef<HTMLDivElement>(null)
+ useEffect(()=>{
+   if(!selected||!eventFrame) return
+   const tip=focusTip.current
+   tip?.focus({preventScroll:true})
+   tip?.scrollIntoView({behavior:window.matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth',block:'nearest'})
+ },[selected,eventFrame])
+ const tick=(t:number)=>(range==='7D'?dayFmt.format(t):markTime(t))
+ const tickCount=range==='7D'?7:5
+ const focusFraction=selected?(selected.time-start)/(end.time-start):0
+ return <Card className="panel timeline">
+  <div className="panel-head chart-head"><div><div className="kicker"><Activity size={15}/> MARKET OVERLAY</div><h2>{asset.name} <span> / USD</span></h2></div>
+   <div className="price-readout"><strong>{close==null?'—':priceFmt.format(close)}</strong><small className={move==null?'':move>=0?'up':'down'}>{move==null?'No quote comparison':signed(move,2)+'%'} <span> / {range}</span></small></div>
+  </div>
+  <div className="legend"><span><i className="key-price"/> Price · USD</span><span><i className="key-sentiment"/> Sentiment · 0–100</span><button aria-pressed={showMarks} onClick={()=>setShowMarks(v=>!v)}><Zap size={12}/> Events</button></div>
+  {selected&&<div className="selected-event" role="status"><Zap size={13}/><b>{selected.tag}</b><span>{dayFmt.format(selected.time)} {markTime(selected.time)} UTC</span><span>{selected.platform} · simulated</span></div>}
+  <div className="chart-wrap" aria-label={asset.name+' price and sentiment chart'}>
+   <ResponsiveContainer width="100%" height="100%">
+    <ComposedChart data={rows} margin={{top:12,right:0,bottom:5,left:0}} accessibilityLayer>
+     <defs>
+      <linearGradient id="sentimentFill" x1="0" y1="0" x2="0" y2="1" gradientUnits="objectBoundingBox"><stop offset="0%" stopColor="#10b981" stopOpacity=".36"/><stop offset="48%" stopColor="#10b981" stopOpacity=".11"/><stop offset="100%" stopColor="#f43f5e" stopOpacity=".11"/></linearGradient>
+     </defs>
+     <CartesianGrid stroke="#203440" strokeOpacity={.68} strokeDasharray="3 6" vertical={false}/>
+     <XAxis dataKey="time" type="number" domain={[start,end.time]} tickCount={tickCount} tickFormatter={tick} tick={{fill:'#93a7b6',fontSize:10}} tickMargin={9} axisLine={false} tickLine={false} minTickGap={14}/>
+     <YAxis yAxisId="price" width={63} domain={quotes.length?[min-pad,max+pad]:[0,1]} hide={!quotes.length} tickFormatter={x=>'$'+compact.format(x)} tick={{fill:'#88aabb',fontSize:10}} axisLine={false} tickLine={false} tickCount={5}/>
+     <YAxis yAxisId="sentiment" orientation="right" width={31} domain={[0,100]} ticks={[0,25,50,75,100]} tick={{fill:'#93a7b6',fontSize:10}} axisLine={false} tickLine={false}/>
+     {!selected&&<Tooltip content={({active,payload})=>{
+      const row=payload?.[0]?.payload as Frame|undefined
+      return active&&row?<ChartTip row={row} minutes={data.bucketMinutes}/>:null
+     }} cursor={{stroke:'#356378',strokeDasharray:'3 4'}} isAnimationActive={false}/>}
+     <ReferenceLine yAxisId="sentiment" y={50} stroke="#375160" strokeDasharray="4 5"/>
+     <Area yAxisId="sentiment" type="monotone" dataKey="sentiment" stroke="#10b981" strokeWidth={1.45} fill="url(#sentimentFill)" isAnimationActive={false} activeDot={{r:3,fill:'#10b981',stroke:'#06090f'}}/>
+     {quotes.length>0&&<Line yAxisId="price" type="monotone" dataKey="price" stroke="#22d3ee" strokeWidth={2} className="price-line" dot={false} isAnimationActive={false} activeDot={{r:4,fill:'#22d3ee',stroke:'#06090f'}}/>}
+     {showMarks&&events.map(e=>{
+      const emphasized=visible.has(e.id), focused=selected?.id===e.id
+      return <ReferenceDot className={'event-marker '+(emphasized?'is-match':'is-muted')} key={e.id} yAxisId="sentiment" x={e.time} y={e.score}
+       r={focused?6:emphasized?3.5:2.5} fill={e.score>=50?'#a7f3d0':'#fda4af'} stroke={focused?'#22d3ee':'#071017'} strokeWidth={focused?2.5:1.5} opacity={emphasized?1:.18}/>
+     })}
+     {selected&&<ReferenceLine yAxisId="sentiment" x={selected.time} stroke="#67e8f9" strokeDasharray="3 3"/>}
+    </ComposedChart>
+   </ResponsiveContainer>
+   {selected&&eventFrame&&<div ref={focusTip} tabIndex={-1} role="region" aria-label="Focused timestamp tooltip" className="focused-tooltip"
+    style={{'--chart-fraction':focusFraction} as CSSProperties} onKeyDown={e=>{if(e.key==='Escape')onClear()}}>
+     <ChartTip row={eventFrame} minutes={5} event={selected}/>
+     <button type="button" aria-label="Clear focused timestamp" onClick={onClear}>×</button>
+   </div>}
+  </div>
+  <div className="chart-note"><span><i className="mini-dot"/> {num.format(rows.length)} × {data.bucketMinutes}m buckets</span><span>{asset.market==='Crypto'?'24/7 sample':'Regular session quotes only'} · UTC</span></div>
+ </Card>
+}
+function Feed({visible,platform,setPlatform,tag,onClearTag,selected,onSelect}:{
+ visible:Event[],platform:PlatformFilter,setPlatform:(v:PlatformFilter)=>void,
+ tag:string|null,onClearTag:()=>void,selected:Event|null,onSelect:(e:Event,from:HTMLButtonElement)=>void
+}) {
+ return <Card className="panel feed"><div className="panel-head">
+  <div className="kicker"><Radio size={15}/> CATALYST WIRE</div><div className="feed-title"><h2>High-impact feed</h2><span className="counter">{visible.length}</span></div>
+  <div className="feed-filters"><Range value={platform} onChange={setPlatform} options={sourceTypes} label="Social source"/>
+  {tag&&<button type="button" className="tag filter-chip" aria-label={'Clear keyword filter '+tag} onClick={onClearTag}>#{tag} ×</button>}</div>
+ </div>
+ <div className="feed-body">
+  {visible.length===0&&<p className="empty">No events match the current filters.</p>}
+  {visible.map(e=><button key={e.id} type="button" className="post" aria-pressed={e.id===selected?.id} data-platform={e.platform} data-tag={e.tag} onClick={click=>onSelect(e,click.currentTarget)}>
+   <div className="post-head"><span className={'source-icon '+(e.platform==='X'?'source-x':'source-reddit')}>{e.platform==='X'?'𝕏':<MessageSquare size={13}/>}</span><strong>{e.author}</strong><span className="post-time">{markTime(e.time)}</span></div>
+   <p>{e.text}</p>
+   <div className="post-meta"><span className="tag">#{e.tag}</span><span className="influence"><Zap size={11}/> {e.credibility>=.85?'High':e.credibility>=.35?'Elevated':'Low credibility'}</span></div>
+   <div className="confidence"><span>Confidence</span><span className="bar"><i className={e.score>=50?'bull':'bear'} style={{width:e.confidence+'%'}}/></span><code>{e.confidence}%</code></div>
+  </button>)}
+ </div>
+ <div className="feed-foot">Simulated authors and scores · click to locate event</div>
+ </Card>
+}
+function Heat({themes,total,range,selected,onTag}:{themes:View["themes"],total:number,range:Timeframe,selected:string|null,onTag:(tag:string)=>void}) {
+ return <Card className="panel heat">
+  <div className="panel-head heat-head"><div><div className="kicker"><Layers3 size={15}/> NARRATIVE DENSITY</div><h2>Keyword heatmap</h2></div><span className="heat-caption">Mention counts <b>{range}</b></span></div>
+  <div className="tiles">{themes.map(({tag,count},i)=><button key={tag} type="button" className="tile"
+   aria-pressed={selected===tag} aria-label={'Filter by #'+tag} onClick={()=>onTag(tag)}
+   style={{'--intensity':.09+.36*count/Math.max(1,themes[0].count)} as CSSProperties}
+   title={num.format(count)+' of '+num.format(total)+' included simulated posts'}>
+   <span className="tile-rank">{String(i+1).padStart(2,'0')}</span><b>#{tag}</b><code>{compact.format(count)}</code>
+  </button>)}</div>
+ </Card>
+}
+function App() {
+ const [symbol,setSymbol]=useState<Symbol>('BTC'),[range,setRange]=useState<Timeframe>('24H')
+ const [platform,setPlatform]=useState<PlatformFilter>('All'),[keyword,setKeyword]=useState<string|null>(null)
+ const [selected,setSelected]=useState<Event|null>(null),[filterSpam,setFilterSpam]=useState(true)
+ const [researchOpen,setResearchOpen]=useState(false)
+ const selectedFrom=useRef<HTMLButtonElement|null>(null)
+ const simulation=useMemo(()=>makeSimulation(symbol),[symbol])
+ const features=useMemo(()=>computeFeatures(simulation,filterSpam),[simulation,filterSpam])
+ const report=useMemo(()=>makeView(simulation,features,range,filterSpam),[simulation,features,range,filterSpam])
+ const research=useMemo(()=>runResearch(features.frames),[features])
+ const visible=useMemo(()=>matchingEvents(report.events,platform,keyword),[report.events,platform,keyword])
+ const highlights=useMemo(()=>new Set(visible.map(e=>e.id)),[visible])
+ const {end,rows,total,discarded,index,flagged}=report
+ const stance=index===null?'No usable posts':index>=55?'Bullish':index<=45?'Bearish':'Balanced'
+ const filtered=total?100*discarded/total:0
+ const z=end.z, momentum=end.momentum
+ const asset=simulation.asset
+ const clearFocus=()=>{setSelected(null);selectedFrom.current?.focus()}
+ return <><header className="site-header"><div className="nav-shell">
+  <div className="brand"><div className="brand-icon"><AudioLines size={22}/></div><div><b>PULSE<span> TERMINAL</span></b><small>SOCIAL INTELLIGENCE</small></div></div>
+  <div className="nav-controls">
+   <Select value={symbol} onValueChange={v=>{if(Object.hasOwn(ASSETS,v)){setSymbol(v as Symbol);setSelected(null);setKeyword(null)}}}>
+    <SelectTrigger aria-label="Asset" className="asset-control"><SelectValue/></SelectTrigger>
+    <SelectContent position="popper" className="asset-options">{Object.entries(ASSETS).map(([s,a])=><SelectItem key={s} value={s}><span className="asset-option"><span>{a.mark}</span><b>{s}</b><small>{a.name}</small></span></SelectItem>)}</SelectContent>
+   </Select>
+   <Range value={range} options={Object.keys(RANGE) as Timeframe[]} onChange={v=>{setRange(v);setSelected(null)}} label="Timeframe"/>
+  </div>
+  <div className="stream" aria-label="Demo replay ready; live APIs disconnected"><i/><div><b>DEMO REPLAY</b><small>Live APIs disconnected</small></div></div>
+ </div></header>
+ <main className="shell">
+  <div className="workspace-heading"><div><div className="breadcrumb">WORKSPACE <span>/</span> SOCIAL SENTIMENT</div><h1>Market Pulse</h1></div><div className="workspace-meta"><span>{asset.market.toUpperCase()}</span><time dateTime={new Date(AS_OF).toISOString()}>{dayFmt.format(AS_OF)} 2025 · {markTime(AS_OF)} UTC</time></div></div>
+  <section className="metrics" aria-label="Sentiment metrics">
+   <Metric index="01" title="Sentiment index" Icon={Activity} aside={index!==null&&<Gauge value={index}/>} foot={range+' window · '+stance} hint="Synthetic aggregate on a 0–100 scale; 50 is neutral."><strong>{index?.toFixed(1)??'—'}</strong><span className="suffix"> / 100</span></Metric>
+   <Metric index="02" title="Sentiment momentum" Icon={ChartNoAxesCombined} aside={<Spark rows={rows} value={momentum??0}/>} foot="EMA 1h − EMA 24h" hint="EMA spans 1h and 24h, rescaled to the selected chart resolution."><strong className={(momentum??0)>=0?'up':'down'}>{signed(momentum)}</strong><span className="suffix"> pts</span></Metric>
+   <Metric index="03" title="Social volume Z-score" Icon={MessageSquare} aside={<span className={'metric-orb '+((z??0)>=2?'alert':'')}><Zap size={20}/></span>} foot={num.format(end.hourVolume)+' posts in latest hour'} hint="Compares the latest completed hour with matching UTC windows over the prior seven days."><strong>{signed(z,2)}</strong><span className="suffix"> σ</span></Metric>
+   <Metric index="04" title="Bot / spam filtered" Icon={ShieldCheck}
+    aside={<button type="button" className="filter-switch" role="switch" aria-checked={filterSpam} aria-label="Bot/spam filter"
+      onClick={()=>{setFilterSpam(v=>!v);setSelected(null)}}><span>{filterSpam?'ON':'OFF'}</span><i/></button>}
+    foot={filterSpam?num.format(discarded)+' / '+num.format(total)+' posts · '+range:num.format(flagged)+' flagged · filter off'}
+    hint="Flag posts with more than three cashtags or credibility below 0.35."><strong>{filtered.toFixed(1)}</strong><span className="suffix"> %</span></Metric>
+  </section>
+  <section className="desk" aria-label="Sentiment workspace">
+   <Timeline asset={asset} range={range} data={report} visible={highlights} selected={selected}
+    eventFrame={selected?features.chartEvent.get(selected.time):undefined} onClear={clearFocus}/>
+   <Feed visible={visible} platform={platform} setPlatform={v=>{setPlatform(v);setSelected(null)}}
+    tag={keyword} onClearTag={()=>{setKeyword(null);setSelected(null)}} selected={selected}
+    onSelect={(e,from)=>{selectedFrom.current=from;setSelected(selected?.id===e.id?null:e)}}/>
+  </section>
+  <Heat themes={report.themes} total={report.active} range={range} selected={keyword}
+   onTag={tag=>{setKeyword(tag===keyword?null:tag);setSelected(null)}}/>
+  <footer><div><b>DEMO DATA</b> Prices and posts are seeded simulations. No exchange or social API is connected.</div>
+   <button className="research-link" type="button" aria-haspopup="dialog" onClick={()=>setResearchOpen(true)}>Historical research <ExternalLink size={13}/></button></footer>
+  <details className="method"><summary><CircleHelp size={14}/> Metric definitions</summary><p>Index: mean score of included posts in the selected window. Momentum: EMA 1h minus EMA 24h at the selected bucket resolution, warmed up on earlier data. Volume Z-score: latest hour versus matching UTC hours on the previous seven days using sample standard deviation. The bot filter removes posts with more than three cashtags or credibility below 0.35. Source and keyword filters change the feed and chart event highlights, not aggregate KPIs. Confidence and credibility are simulated.</p></details>
+  <ResearchDialog open={researchOpen} onClose={()=>setResearchOpen(false)} report={research} symbol={symbol} filterSpam={filterSpam}/>
+ </main></>
+}
+const root=document.getElementById('root')
+if(!root) throw new Error('Dashboard root is missing')
+createRoot(root).render(<App/>)

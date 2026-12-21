@@ -1,6 +1,6 @@
 
 import * as React from "react"
-import { cn } from "../../cn.js"
+import { cn } from "../../cn.ts"
 import { CheckIcon, ChevronDownIcon, ChevronUpIcon } from "lucide-react"
 import * as SelectPrimitive from "@radix-ui/react-select"
 
