@@ -164,3 +164,16 @@ footer .research-link:hover{text-decoration:underline}
 .research-bottom{display:flex;justify-content:space-between;align-items:start;gap:7px;margin-top:10px;flex-wrap:wrap}
 .research-bottom a{display:inline-flex;align-items:center;gap:5px;color:#a1ecf9}
 @media(max-width:400px){footer .research-link{white-space:normal}.filter-switch{min-width:39px;padding-inline:4px}.research-grid strong{font-size:16px}}
+.workspace-meta>span.market-crypto{color:#91e7c8;background:#11322b;border-color:#276053}
+.workspace-meta>span.market-equity{color:#9fcfff;background:#102842;border-color:#2d5c9c}
+.stream-equity{background:#10233c94;border-color:#264770}
+.stream-equity b{color:#a8d2ff}
+.stream-equity i{background:#60a5fa;box-shadow:0 0 9px #60a5fa8c;animation:none}
+.stream-equity:not([data-session="REGULAR HOURS"]) i{background:#90a5bb;box-shadow:none}
+.off-session-band{pointer-events:none}
+.chart-note>span:last-child{display:flex;align-items:center;gap:5px}
+.session-band-key{width:8px;height:8px;border-radius:2px;border:1px solid #4775af;background:#264977;flex:none}
+.post .tag{color:var(--wire-accent);background:color-mix(in srgb,var(--wire-accent) 13%,#0b1824)}
+.wire-polarity{color:var(--wire-accent);font-size:9px}
+.wire-confidence{background:var(--wire-accent)}
+@media(max-width:400px){.stream small{font-size:7px}.chart-note>span:last-child{gap:3px}}

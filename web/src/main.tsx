@@ -1,12 +1,13 @@
 import React,{useEffect,useMemo,useRef,useState,type CSSProperties,type ReactNode} from 'react'
 import {createRoot} from 'react-dom/client'
 import {type LucideIcon,Activity,AudioLines,ChartNoAxesCombined,CircleHelp,ExternalLink,Layers3,MessageSquare,Radio,ShieldCheck,Zap} from 'lucide-react'
-import {Area,CartesianGrid,ComposedChart,Line,ReferenceDot,ReferenceLine,ResponsiveContainer,Tooltip,XAxis,YAxis} from 'recharts'
+import {Area,CartesianGrid,ComposedChart,Line,ReferenceArea,ReferenceDot,ReferenceLine,ResponsiveContainer,Tooltip,XAxis,YAxis} from 'recharts'
 import {Card} from './components/ui/card.tsx'
 import {Select,SelectContent,SelectItem,SelectTrigger,SelectValue} from './components/ui/select.tsx'
 import {ASSETS,AS_OF,RANGE,type Asset,type Symbol,type Event,type PlatformFilter,type Timeframe} from './sim/types.ts'
 import {computeFeatures,makeView,matchingEvents,type View,type Frame} from './sim/features.ts'
 import {makeSimulation} from './sim/scenario.ts'
+import {marketSession,nonRegularBands,POLARITY} from './sim/regime.ts'
 import {runResearch} from './sim/research.ts'
 import {ResearchDialog} from './components/ResearchDialog.tsx'
 import './style.css'
@@ -47,7 +48,7 @@ function Metric({index,title,Icon,children,aside,foot,hint}:{index:string,title:
 function ChartTip({row,minutes,event}:{row:Frame,minutes:number,event?:Event}) {
  return <div className="chart-tip">
  <div>{dayFmt.format(row.time)} · {markTime(row.time)} UTC</div>
- {event&&<div className="tip-catalyst"><span>#{event.tag}</span><strong>{event.platform}</strong></div>}
+ {event&&<div className="tip-catalyst"><span style={{color:POLARITY[event.sentiment_polarity].color}}>#{event.tag}</span><strong>{event.platform}</strong></div>}
  <div><span>Price</span><strong>{row.price===null?'No quote':priceFmt.format(row.price)}</strong></div>
  {row.priceTime!==null&&row.priceTime!==row.time&&<div><span>Last quote</span><strong>{markTime(row.priceTime)} UTC</strong></div>}
  <div><span>Sentiment</span><strong>{row.sentiment===null?'No posts':row.sentiment.toFixed(1)+' / 100'}</strong></div>
@@ -58,6 +59,7 @@ function Timeline({asset,range,data,visible,selected,eventFrame,onClear}:{
  eventFrame:Frame|undefined,onClear:()=>void
 }) {
  const {quotes,start,end,events,rows}=data
+ const bands=useMemo(()=>nonRegularBands(asset.market,start,end.time),[asset.market,start,end.time])
  const close=quotes.at(-1)?.price, first=quotes[0]?.price
  const move=first!=null&&close!=null&&quotes.length>1?100*(close/first-1):null
  const positives=quotes.flatMap(r=>r.price===null?[]:[r.price]), min=Math.min(...positives), max=Math.max(...positives)
@@ -93,13 +95,16 @@ function Timeline({asset,range,data,visible,selected,eventFrame,onClear}:{
       const row=payload?.[0]?.payload as Frame|undefined
       return active&&row?<ChartTip row={row} minutes={data.bucketMinutes}/>:null
      }} cursor={{stroke:'#356378',strokeDasharray:'3 4'}} isAnimationActive={false}/>}
+     {bands.map(band=><ReferenceArea key={band.start} className="off-session-band" yAxisId="sentiment"
+      x1={band.start} x2={band.end} y1={0} y2={100} fill="#3b82f6" fillOpacity={.105} stroke="none"
+      zIndex={-50} ifOverflow="hidden"/>)}
      <ReferenceLine yAxisId="sentiment" y={50} stroke="#375160" strokeDasharray="4 5"/>
      <Area yAxisId="sentiment" type="monotone" dataKey="sentiment" stroke="#10b981" strokeWidth={1.45} fill="url(#sentimentFill)" isAnimationActive={false} activeDot={{r:3,fill:'#10b981',stroke:'#06090f'}}/>
      {quotes.length>0&&<Line yAxisId="price" type="monotone" dataKey="price" stroke="#22d3ee" strokeWidth={2} className="price-line" dot={false} isAnimationActive={false} activeDot={{r:4,fill:'#22d3ee',stroke:'#06090f'}}/>}
      {showMarks&&events.map(e=>{
       const emphasized=visible.has(e.id), focused=selected?.id===e.id
-      return <ReferenceDot className={'event-marker '+(emphasized?'is-match':'is-muted')} key={e.id} yAxisId="sentiment" x={e.time} y={e.score}
-       r={focused?6:emphasized?3.5:2.5} fill={e.score>=50?'#a7f3d0':'#fda4af'} stroke={focused?'#22d3ee':'#071017'} strokeWidth={focused?2.5:1.5} opacity={emphasized?1:.18}/>
+      return <ReferenceDot className={`event-marker event-${e.sentiment_polarity} ${emphasized?'is-match':'is-muted'}`} key={e.id} yAxisId="sentiment" x={e.time} y={e.score}
+       r={focused?6:emphasized?3.5:2.5} fill={POLARITY[e.sentiment_polarity].color} stroke={focused?'#22d3ee':'#071017'} strokeWidth={focused?2.5:1.5} opacity={emphasized?1:.18}/>
      })}
      {selected&&<ReferenceLine yAxisId="sentiment" x={selected.time} stroke="#67e8f9" strokeDasharray="3 3"/>}
     </ComposedChart>
@@ -110,7 +115,7 @@ function Timeline({asset,range,data,visible,selected,eventFrame,onClear}:{
      <button type="button" aria-label="Clear focused timestamp" onClick={onClear}>×</button>
    </div>}
   </div>
-  <div className="chart-note"><span><i className="mini-dot"/> {num.format(rows.length)} × {data.bucketMinutes}m buckets</span><span>{asset.market==='Crypto'?'24/7 sample':'Regular session quotes only'} · UTC</span></div>
+  <div className="chart-note"><span><i className="mini-dot"/> {num.format(rows.length)} × {data.bucketMinutes}m buckets</span><span>{asset.market==='Crypto'?'24/7 sample':<><i className="session-band-key"/> Outside regular hours</>} · UTC</span></div>
  </Card>
 }
 function Feed({visible,platform,setPlatform,tag,onClearTag,selected,onSelect}:{
@@ -124,11 +129,12 @@ function Feed({visible,platform,setPlatform,tag,onClearTag,selected,onSelect}:{
  </div>
  <div className="feed-body">
   {visible.length===0&&<p className="empty">No events match the current filters.</p>}
-  {visible.map(e=><button key={e.id} type="button" className="post" aria-pressed={e.id===selected?.id} data-platform={e.platform} data-tag={e.tag} onClick={click=>onSelect(e,click.currentTarget)}>
+  {visible.map(e=><button key={e.id} type="button" className="post" aria-pressed={e.id===selected?.id} data-platform={e.platform} data-tag={e.tag} data-polarity={e.sentiment_polarity}
+    style={{'--wire-accent':POLARITY[e.sentiment_polarity].color} as CSSProperties} onClick={click=>onSelect(e,click.currentTarget)}>
    <div className="post-head"><span className={'source-icon '+(e.platform==='X'?'source-x':'source-reddit')}>{e.platform==='X'?'𝕏':<MessageSquare size={13}/>}</span><strong>{e.author}</strong><span className="post-time">{markTime(e.time)}</span></div>
    <p>{e.text}</p>
-   <div className="post-meta"><span className="tag">#{e.tag}</span><span className="influence"><Zap size={11}/> {e.credibility>=.85?'High':e.credibility>=.35?'Elevated':'Low credibility'}</span></div>
-   <div className="confidence"><span>Confidence</span><span className="bar"><i className={e.score>=50?'bull':'bear'} style={{width:e.confidence+'%'}}/></span><code>{e.confidence}%</code></div>
+   <div className="post-meta"><span className="tag">#{e.tag}</span><span className="wire-polarity">{POLARITY[e.sentiment_polarity].label}</span><span className="influence"><Zap size={11}/> {e.credibility>=.85?'High':e.credibility>=.35?'Elevated':'Low credibility'}</span></div>
+   <div className="confidence"><span>Confidence</span><span className="bar"><i className="wire-confidence" style={{width:e.confidence+'%'}}/></span><code>{e.confidence}%</code></div>
   </button>)}
  </div>
  <div className="feed-foot">Simulated authors and scores · click to locate event</div>
@@ -162,6 +168,8 @@ function App() {
  const filtered=total?100*discarded/total:0
  const z=end.z, momentum=end.momentum
  const asset=simulation.asset
+ const isCrypto=asset.market==='Crypto'
+ const session=marketSession(asset.market,end.time)
  const clearFocus=()=>{setSelected(null);selectedFrom.current?.focus()}
  return <><header className="site-header"><div className="nav-shell">
   <div className="brand"><div className="brand-icon"><AudioLines size={22}/></div><div><b>PULSE<span> TERMINAL</span></b><small>SOCIAL INTELLIGENCE</small></div></div>
@@ -172,10 +180,11 @@ function App() {
    </Select>
    <Range value={range} options={Object.keys(RANGE) as Timeframe[]} onChange={v=>{setRange(v);setSelected(null)}} label="Timeframe"/>
   </div>
-  <div className="stream" aria-label="Demo replay ready; live APIs disconnected"><i/><div><b>DEMO REPLAY</b><small>Live APIs disconnected</small></div></div>
+  <div className={'stream '+(isCrypto?'stream-crypto':'stream-equity')} data-session={session}
+   aria-label={session+' market regime. Simulated replay; live APIs disconnected.'}><i/><div><b>{session}</b><small>Simulated replay · APIs offline</small></div></div>
  </div></header>
  <main className="shell">
-  <div className="workspace-heading"><div><div className="breadcrumb">WORKSPACE <span>/</span> SOCIAL SENTIMENT</div><h1>Market Pulse</h1></div><div className="workspace-meta"><span>{asset.market.toUpperCase()}</span><time dateTime={new Date(AS_OF).toISOString()}>{dayFmt.format(AS_OF)} 2025 · {markTime(AS_OF)} UTC</time></div></div>
+  <div className="workspace-heading"><div><div className="breadcrumb">WORKSPACE <span>/</span> SOCIAL SENTIMENT</div><h1>Market Pulse</h1></div><div className="workspace-meta"><span className={isCrypto?'market-crypto':'market-equity'}>{asset.market.toUpperCase()}</span><time dateTime={new Date(AS_OF).toISOString()}>{dayFmt.format(AS_OF)} 2025 · {markTime(AS_OF)} UTC</time></div></div>
   <section className="metrics" aria-label="Sentiment metrics">
    <Metric index="01" title="Sentiment index" Icon={Activity} aside={index!==null&&<Gauge value={index}/>} foot={range+' window · '+stance} hint="Synthetic aggregate on a 0–100 scale; 50 is neutral."><strong>{index?.toFixed(1)??'—'}</strong><span className="suffix"> / 100</span></Metric>
    <Metric index="02" title="Sentiment momentum" Icon={ChartNoAxesCombined} aside={<Spark rows={rows} value={momentum??0}/>} foot="EMA 1h − EMA 24h" hint="EMA spans 1h and 24h, rescaled to the selected chart resolution."><strong className={(momentum??0)>=0?'up':'down'}>{signed(momentum)}</strong><span className="suffix"> pts</span></Metric>
