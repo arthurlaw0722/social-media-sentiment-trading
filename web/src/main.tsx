@@ -4,12 +4,14 @@ import {type LucideIcon,Activity,AudioLines,ChartNoAxesCombined,CircleHelp,Exter
 import {Area,CartesianGrid,ComposedChart,Line,ReferenceArea,ReferenceDot,ReferenceLine,ResponsiveContainer,Tooltip,XAxis,YAxis} from 'recharts'
 import {Card} from './components/ui/card.tsx'
 import {Select,SelectContent,SelectItem,SelectTrigger,SelectValue} from './components/ui/select.tsx'
-import {ASSETS,AS_OF,RANGE,type Asset,type Symbol,type Event,type PlatformFilter,type Timeframe} from './sim/types.ts'
+import {ASSETS,AS_OF,RANGE,HOUR,type Asset,type Symbol,type Event,type PlatformFilter,type Timeframe} from './sim/types.ts'
 import {computeFeatures,makeView,matchingEvents,type View,type Frame} from './sim/features.ts'
 import {makeSimulation} from './sim/scenario.ts'
-import {marketSession,nonRegularBands,POLARITY} from './sim/regime.ts'
+import {hasPriceAtClose,marketSession,nonRegularBands,POLARITY} from './sim/regime.ts'
 import {runResearch} from './sim/research.ts'
 import {ResearchDialog} from './components/ResearchDialog.tsx'
+import {SignalForecast} from './components/SignalForecast.tsx'
+import {computePriceForecast,FORECAST_HOURS,type ForecastHorizon} from '../utils/quantMetrics.ts'
 import './style.css'
 
 const timeFmt=new Intl.DateTimeFormat('en-GB',{timeZone:'UTC',hour:'2-digit',minute:'2-digit',hourCycle:'h23'})
@@ -156,6 +158,7 @@ function App() {
  const [platform,setPlatform]=useState<PlatformFilter>('All'),[keyword,setKeyword]=useState<string|null>(null)
  const [selected,setSelected]=useState<Event|null>(null),[filterSpam,setFilterSpam]=useState(true)
  const [researchOpen,setResearchOpen]=useState(false)
+ const [horizon,setHorizon]=useState<ForecastHorizon>('1H')
  const selectedFrom=useRef<HTMLButtonElement|null>(null)
  const simulation=useMemo(()=>makeSimulation(symbol),[symbol])
  const features=useMemo(()=>computeFeatures(simulation,filterSpam),[simulation,filterSpam])
@@ -167,6 +170,8 @@ function App() {
  const stance=index===null?'No usable posts':index>=55?'Bullish':index<=45?'Bearish':'Balanced'
  const filtered=total?100*discarded/total:0
  const z=end.z, momentum=end.momentum
+ const forecast=computePriceForecast({sentiment_index:index,sentiment_momentum:momentum,volume_zscore:z},{window:range,horizon},filterSpam)
+ const target=end.time+FORECAST_HOURS[horizon]*HOUR
  const asset=simulation.asset
  const isCrypto=asset.market==='Crypto'
  const session=marketSession(asset.market,end.time)
@@ -195,6 +200,8 @@ function App() {
     foot={filterSpam?num.format(discarded)+' / '+num.format(total)+' posts · '+range:num.format(flagged)+' flagged · filter off'}
     hint="Flag posts with more than three cashtags or credibility below 0.35."><strong>{filtered.toFixed(1)}</strong><span className="suffix"> %</span></Metric>
   </section>
+  <SignalForecast forecast={forecast} horizon={horizon} window={range} target={target}
+   regularQuote={hasPriceAtClose(asset.market,target)} spamEnabled={filterSpam} onHorizon={setHorizon}/>
   <section className="desk" aria-label="Sentiment workspace">
    <Timeline asset={asset} range={range} data={report} visible={highlights} selected={selected}
     eventFrame={selected?features.chartEvent.get(selected.time):undefined} onClear={clearFocus}/>

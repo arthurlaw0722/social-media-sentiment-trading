@@ -25,6 +25,12 @@ Approved provider (future) --> local Python ingestion --> validated inputs
 - Wire fixtures are authored in `web/mocks/pulseData.ts`: 18 unique posts per asset, evenly split across bullish, bearish and neutral/divergent. The feed card, confidence bar and chart marker share the same polarity color. The aggregate post population and the wire are both simulated.
 - Crypto is a continuous market regime with no shaded sessions. Equities use the replay timestamp in `America/New_York`: the Market Overlay shades every period outside the regular session, including extended hours, overnight and weekends, while sentiment continues. Session badges describe the replay timestamp, not live quote availability. Regular sessions follow the weekday 09:30–16:00 ET convention documented in [NYSE hours](https://www.nyse.com/markets/hours-calendars); the seeded period does not require a holiday or early-close calendar. Do not use it for real execution.
 
+## Signal Forecast
+
+The separate direction panel calls `computePriceForecast(kpis, timeframe, spamFilterEnabled)` in `web/utils/quantMetrics.ts`. It uses the exact selected-window sentiment index and EMA spread shown in the dashboard, with matching-hour volume Z as a **conviction multiplier**, not a signed directional input. The 1h horizon weights momentum more; the 4h horizon weights sentiment level more. Window size and spam-filter status apply explicit heuristic multipliers. Missing features reduce conviction instead of inventing input values.
+
+Scores are a deterministic logistic transform, bounded at 15–85%, with bearish/bullish bias at 58% in the corresponding direction. The selected horizon is a UTC wall-clock offset; the panel flags US equities targets without regular-session replay quotes. No training, calibration, price target or confidence interval is implied. The Historical research modal is a separate backtest and does **not** validate the forecast.
+
 ## Provider boundary
 
 No provider is connected. A future adapter should save a dataset manifest
