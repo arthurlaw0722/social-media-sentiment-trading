@@ -1,0 +1,12 @@
+# Python 3.12; install into a separate research virtual environment.
+# For CPU-only install PyTorch from its official CPU wheel index before this file.
+pandas==2.2.3
+numpy==2.3.5
+pyarrow==27.0.0
+datasets==3.6.0
+huggingface-hub==0.36.2
+transformers==4.57.6
+torch==2.9.1
+ccxt==4.5.98
+yfinance==1.9.0
+exchange-calendars==4.13.4

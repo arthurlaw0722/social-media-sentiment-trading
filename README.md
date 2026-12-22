@@ -102,3 +102,7 @@ For [Streamlit Community Cloud](https://docs.streamlit.io/deploy/streamlit-commu
 | `.streamlit/config.toml` | Theme and upload limit |
 
 MIT licence; see [LICENSE](LICENSE).
+
+## Historical NLP pipeline
+
+Build timestamped CryptoBERT/FinBERT research features from authorized historical posts and public OHLCV. See [NLP pipeline](NLP_PIPELINE.md) for installation, source limitations, and Parquet schema. This is separate from the browser simulation.
