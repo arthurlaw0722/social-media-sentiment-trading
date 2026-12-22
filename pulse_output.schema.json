@@ -385,6 +385,26 @@
         ],
         "additionalProperties": false
       }
+    },
+    "validation": {
+      "type": "object",
+      "required": [
+        "dataset",
+        "horizons"
+      ],
+      "properties": {
+        "dataset": {
+          "type": "object"
+        },
+        "horizons": {
+          "type": "object",
+          "required": [
+            "1h",
+            "4h"
+          ]
+        }
+      },
+      "additionalProperties": false
     }
   },
   "required": [
@@ -438,6 +458,10 @@
           "type": "number",
           "minimum": 0,
           "maximum": 1
+        },
+        "log_loss": {
+          "type": "number",
+          "minimum": 0
         }
       },
       "required": [

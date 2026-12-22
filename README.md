@@ -114,3 +114,7 @@ Run the separate [hourly OOS backtest engine](BACKTEST_ENGINE.md) on the NLP Par
 ## Research API
 
 [FastAPI setup and endpoints](API_SERVER.md) · [Typed React API client](web/src/api/pulseClient.ts). The service returns time-windowed calibrated research and scores new text using the original NLP model plus a frozen conditional forecast. It is not hosted on GitHub Pages and has not replaced the simulated dashboard.
+
+## Real historical validation
+
+[BTC/ETH end-to-end study](REAL_VALIDATION.md) runs the historical archive, paginated prices, frozen NLP, strict OOS ablations, cost-aware trading and seven-day block-bootstrap inference. It emits the Markdown report and schema-valid research JSON for FastAPI; no live orders or changes to the dashboard design.

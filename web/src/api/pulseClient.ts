@@ -50,6 +50,23 @@ type HorizonReport = {
   oos_predictions: {timestamp:string; target:0|1; forward_return:number; logistic_price_only:number;
     logistic_price_sentiment:number; xgboost_price_only:number; xgboost_price_sentiment:number}[]
 }
+type PairedTest = {
+  n_days:number; block_days:number; mean_improvement:number|null; p_value:number|null
+  holm_p_value:number|null; ci95:[number,number]|null; repetitions:number
+}
+type ValidationHorizon = {
+  paired_tests:Record<'logistic'|'xgboost',{
+    predictive_log_loss_improvement:PairedTest
+    economic_net_daily_return_improvement:PairedTest
+  }>
+  regime_breakdown:{
+    method:string; training_week_count:number; training_median_weekly_volatility:number
+    regimes:Record<'high'|'low'|'unknown',{
+      n_oos_predictions:number; metrics:Record<string,unknown>
+      backtest:Record<string,{days:number;compounded_return_pct:number|null;annualized_sharpe:number|null}>
+    }>
+  }
+}
 export type PulseResponse = {
   schema_version: 'pulse.quant.v1'; asset: Symbol; data_kind: string
   market_regime: 'CRYPTO'|'US_EQUITIES'; data_end: string
@@ -58,6 +75,7 @@ export type PulseResponse = {
     array_scope:'requested_window'; equity_basis:'full_oos_normalized'}
   dashboard: ResearchView | null
   horizons: Record<'1h'|'4h', HorizonReport>
+  validation?: {dataset:Record<string,unknown>;horizons:Record<'1h'|'4h',ValidationHorizon>}
 }
 export type LiveResponse = {
   schema_version:'pulse.live.v1'; asset:Symbol; received_at:string

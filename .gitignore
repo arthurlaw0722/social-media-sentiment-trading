@@ -224,3 +224,8 @@ __marimo__/
 data/raw/
 data/processed/
 exports/
+# Real validation artifacts (large, potentially provider-restricted; local only)
+data/processed_features_*.parquet
+data/processed_features_*.json
+data/pulse_output_*.json
+data/pulse_real_*.json

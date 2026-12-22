@@ -20,7 +20,7 @@ import pandas as pd
 from scipy.stats import pearsonr, spearmanr
 from sklearn.impute import SimpleImputer
 from sklearn.linear_model import LogisticRegression
-from sklearn.metrics import accuracy_score, brier_score_loss, roc_auc_score
+from sklearn.metrics import accuracy_score, brier_score_loss, roc_auc_score, log_loss
 from sklearn.preprocessing import StandardScaler
 from xgboost import DMatrix, XGBClassifier
 
@@ -222,6 +222,7 @@ def evaluate(rows, prob):
         "roc_auc": float(roc_auc_score(target, prob)) if len(np.unique(target)) == 2 else None,
         "accuracy": float(accuracy_score(target, prob >= .5)),
         "brier_score": float(brier_score_loss(target, prob)),
+        "log_loss": float(log_loss(target, prob, labels=[0, 1])),
         "ic": correlation(prob, rows.forward_return),
         "n": len(rows),
         "positive_fraction": float(target.mean()),
