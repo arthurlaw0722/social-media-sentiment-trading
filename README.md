@@ -118,3 +118,5 @@ Run the separate [hourly OOS backtest engine](BACKTEST_ENGINE.md) on the NLP Par
 ## Real historical validation
 
 [BTC/ETH end-to-end study](REAL_VALIDATION.md) runs the historical archive, paginated prices, frozen NLP, strict OOS ablations, cost-aware trading and seven-day block-bootstrap inference. It emits the Markdown report and schema-valid research JSON for FastAPI; no live orders or changes to the dashboard design.
+
+**Completed empirical case:** [BTC & ETH six-month real historical validation report](VALIDATION_REPORT.md) (April–October 2026; unseen final 30%). The tested configuration did not establish incremental alpha. Reported performance includes trading costs. Detailed reproducible aggregate files are generated locally by the validation runner.
