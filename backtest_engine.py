@@ -1,0 +1,483 @@
+"""Chronological, cost-aware social sentiment ablation on NLP pipeline Parquet.
+
+No orders are submitted. Latest forecasts are historical as-of predictions unless
+a fresh point-in-time feature file is supplied. Nothing is tuned on the OOS set.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import logging
+import math
+import os
+import tempfile
+from dataclasses import dataclass
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+from scipy.stats import pearsonr, spearmanr
+from sklearn.impute import SimpleImputer
+from sklearn.linear_model import LogisticRegression
+from sklearn.metrics import accuracy_score, brier_score_loss, roc_auc_score
+from sklearn.preprocessing import StandardScaler
+from xgboost import DMatrix, XGBClassifier
+
+LOG = logging.getLogger(__name__)
+HOUR = pd.Timedelta(hours=1)
+ASSETS = ("BTC", "ETH", "SOL", "NVDA", "TSLA")
+HORIZONS = (1, 4)
+SENTIMENT_FEATURES = ["sentiment_index", "sentiment_momentum",
+                      "sentiment_polarization", "volume_zscore"]
+PRICE_FEATURES = ["return_1h", "return_2h", "return_4h", "return_24h",
+                  "volatility_6h", "volatility_24h", "log_volume",
+                  "volume_relative_24h"]
+FEE, SLIPPAGE = .001, .0005
+COST = FEE + SLIPPAGE
+PROB_THRESHOLD, Z_THRESHOLD = .58, 1.5
+SEED = 42
+MIN_FIT, MIN_CAL, MIN_OOS = 40, 20, 30
+
+
+def finite(value):
+    """JSON-safe numeric value; undefined statistics are null, not zero."""
+    return float(value) if np.isfinite(value) else None
+
+
+def iso(t):
+    return pd.Timestamp(t).isoformat()
+
+
+def load_features(path: Path, asset: str) -> pd.DataFrame:
+    data = pd.read_parquet(path)
+    required = {"timestamp", "close", "volume", "price_close_at",
+                "price_open_at", "asset", "post_data_kind", *SENTIMENT_FEATURES}
+    missing = required - set(data.columns)
+    if missing:
+        raise ValueError(f"Missing Parquet columns: {sorted(missing)}")
+    if data.empty or not data.asset.eq(asset).all():
+        raise ValueError("Empty file or inconsistent asset")
+    if data.post_data_kind.isna().any() or data.post_data_kind.nunique() != 1:
+        raise ValueError("Use one documented post-data provenance per run")
+    for col in ("timestamp", "price_open_at", "price_close_at"):
+        data[col] = pd.to_datetime(data[col], utc=True, errors="raise")
+    data = data.set_index("timestamp").sort_index()
+    if data.index.hasnans or not data.index.is_unique:
+        raise ValueError("Missing or duplicate decision timestamps")
+    if not data.index.equals(pd.date_range(data.index[0], data.index[-1], freq="h")) or not data.index.floor("h").equals(data.index):
+        raise ValueError("Expected complete UTC hourly grid, including no-price rows")
+    for col in ["close", "volume", *SENTIMENT_FEATURES]:
+        data[col] = pd.to_numeric(data[col], errors="raise").astype(float)
+        if np.isinf(data[col]).any():
+            raise ValueError(f"Infinite value in {col}")
+    price = data.close.notna()
+    clock = data.index.to_series()
+    if ((data.close[price] <= 0).any() or data.volume[price].isna().any()
+            or (data.volume[price] < 0).any()
+            or data.loc[price, ["price_close_at", "price_open_at"]].isna().any().any()
+            or (data.loc[price, "price_close_at"] > clock[price]).any()
+            or (data.loc[price, "price_close_at"] <= clock[price] - HOUR).any()
+            or (data.loc[price, "price_open_at"] >= data.loc[price, "price_close_at"]).any()
+            or data.loc[price, "price_close_at"].duplicated().any()):
+        raise ValueError("Invalid or unavailable price observation")
+    if not data.sentiment_index.dropna().between(0, 100).all():
+        raise ValueError("sentiment_index must be between 0 and 100")
+    return data
+
+
+def build_model_features(data: pd.DataFrame) -> pd.DataFrame:
+    """Every predictor at t uses observations completed no later than t."""
+    d = data.copy()
+    for h in (1, 2, 4, 24):
+        exact = d.price_close_at - d.price_close_at.shift(h) == h * HOUR
+        d[f"return_{h}h"] = (d.close / d.close.shift(h) - 1).where(exact)
+    d["volatility_6h"] = d.return_1h.rolling(6, min_periods=3).std()
+    d["volatility_24h"] = d.return_1h.rolling(24, min_periods=3).std()
+    d["log_volume"] = np.log1p(d.volume)
+    prior = d.volume.shift(1).rolling(24, min_periods=3).mean()
+    d["volume_relative_24h"] = d.volume / prior.where(prior > 0) - 1
+    return d
+
+
+def forward_returns(data: pd.DataFrame, hours: int) -> pd.Series:
+    """Exact clock horizon, not the next available row/session.
+
+    Equities can have :30 source closes mapped to :00 decision boundaries.
+    Require matching elapsed source-close time and future close after decision.
+    A missing endpoint or mismatched source offset is NOT a flat return.
+    """
+    future_close_at = data.price_close_at.shift(-hours)
+    valid = ((future_close_at - data.price_close_at == hours * HOUR)
+             & future_close_at.gt(data.index.to_series()))
+    return (data.close.shift(-hours) / data.close - 1).where(valid)
+
+
+def labelled(data: pd.DataFrame, hours: int) -> pd.DataFrame:
+    result = data.copy()
+    result["forward_return"] = forward_returns(data, hours)
+    result["label_end"] = result.price_close_at.shift(-hours)
+    result = result.loc[result.forward_return.notna()].copy()
+    result[f"target_{hours}h"] = (result.forward_return > 0).astype(int)
+    result["target"] = result[f"target_{hours}h"]
+    return result
+
+
+def chronological_split(rows: pd.DataFrame):
+    """Last 30% untouched; calibration is the final fifth of the training slice."""
+    split = int(len(rows) * .70)
+    train, oos = rows.iloc[:split], rows.iloc[split:]
+    if len(oos) < MIN_OOS or len(train) < MIN_FIT + MIN_CAL:
+        raise ValueError(f"Insufficient valid labels: {len(rows)} (need enough for fit/calibration/OOS)")
+    cal_cut = int(len(train) * .80)
+    cal_start, test_start = train.index[cal_cut], oos.index[0]
+    fit = train.iloc[:cal_cut].loc[lambda x: x.label_end < cal_start]
+    cal = train.iloc[cal_cut:].loc[lambda x: x.label_end < test_start]
+    for label, part, minimum in (("fit", fit, MIN_FIT), ("calibration", cal, MIN_CAL)):
+        if len(part) < minimum or part.target.nunique() != 2:
+            raise ValueError(f"{label} requires at least {minimum} labels and both classes")
+    return fit, cal, oos
+
+
+@dataclass
+class FittedModel:
+    name: str
+    columns: list[str]
+    imputer: SimpleImputer
+    scaler: StandardScaler | None
+    estimator: object
+    calibrator: LogisticRegression
+    transformed_names: list[str]
+
+    def transform(self, rows):
+        x = self.imputer.transform(rows[self.columns])
+        return self.scaler.transform(x) if self.scaler is not None else x
+
+    def margin(self, rows):
+        x = self.transform(rows)
+        if self.name == "logistic":
+            return self.estimator.decision_function(x)
+        return self.estimator.predict(x, output_margin=True)
+
+    def predict(self, rows):
+        return self.calibrator.predict_proba(self.margin(rows).reshape(-1, 1))[:, 1]
+
+    def attribution(self, row):
+        x = self.transform(row)
+        if self.name == "logistic":
+            raw = x[0] * self.estimator.coef_[0]
+            intercept = self.estimator.intercept_[0]
+        else:
+            contributions = self.estimator.get_booster().predict(DMatrix(x), pred_contribs=True)[0]
+            raw, intercept = contributions[:-1], contributions[-1]
+        slope = float(self.calibrator.coef_[0, 0])
+        effects = raw * slope
+        return {
+            "unit": "calibrated_log_odds",
+            "method": "scaled_linear_contribution" if self.name == "logistic" else "tree_shap",
+            "intercept": float(intercept * slope + self.calibrator.intercept_[0]),
+            "features": sorted(
+                [{"feature": name, "contribution": float(value)}
+                 for name, value in zip(self.transformed_names, effects, strict=True)],
+                key=lambda item: abs(item["contribution"]), reverse=True),
+        }
+
+
+def fit_model(name, columns, fit, cal) -> FittedModel:
+    # Preprocessing fitted on the fit partition ONLY, including missing indicators.
+    imputer = SimpleImputer(strategy="median", add_indicator=True, keep_empty_features=True)
+    x = imputer.fit_transform(fit[columns])
+    names = list(imputer.get_feature_names_out(columns))
+    # sklearn preserves all-missing columns with keep_empty_features.
+    scaler = StandardScaler().fit(x) if name == "logistic" else None
+    if name == "logistic":
+        model = LogisticRegression(C=.5, max_iter=2000, random_state=SEED)
+        model.fit(scaler.transform(x), fit.target)
+    elif name == "xgboost":
+        model = XGBClassifier(n_estimators=150, max_depth=3, learning_rate=.035,
+                              min_child_weight=8, subsample=.8, colsample_bytree=.8,
+                              reg_lambda=5, reg_alpha=.5, objective="binary:logistic",
+                              eval_metric="logloss", tree_method="hist", n_jobs=2, random_state=SEED)
+        model.fit(x, fit.target)
+    else:
+        raise ValueError(name)
+    # Platt scaling on an independent, chronologically later training partition.
+    fitted = FittedModel(name, columns, imputer, scaler, model, LogisticRegression(C=1.0), names)
+    fitted.calibrator.fit(fitted.margin(cal).reshape(-1, 1), cal.target)
+    return fitted
+
+
+def correlation(x, y, method="spearman"):
+    x, y = np.asarray(x), np.asarray(y)
+    mask = np.isfinite(x) & np.isfinite(y)
+    x, y = x[mask], y[mask]
+    if len(x) < 3 or np.ptp(x) == 0 or np.ptp(y) == 0:
+        return None
+    return finite((spearmanr if method == "spearman" else pearsonr)(x, y).statistic)
+
+
+def evaluate(rows, prob):
+    target = rows.target.to_numpy()
+    return {
+        "roc_auc": float(roc_auc_score(target, prob)) if len(np.unique(target)) == 2 else None,
+        "accuracy": float(accuracy_score(target, prob >= .5)),
+        "brier_score": float(brier_score_loss(target, prob)),
+        "ic": correlation(prob, rows.forward_return),
+        "n": len(rows),
+        "positive_fraction": float(target.mean()),
+    }
+
+
+def paired_brier_interval(rows, base, full, asset, repetitions=500):
+    """Block bootstrap paired improvement (baseline loss minus full loss).
+    Resample consecutive trading-day-length blocks; descriptive uncertainty,
+    not a guarantee and not corrected for multiple assets/horizons/models.
+    """
+    target = rows.target.to_numpy()
+    diff = (base - target)**2 - (full - target)**2
+    n = len(diff)
+    block = min(24 if asset in ASSETS[:3] else 10, n)
+    result = {"brier_improvement": float(diff.mean()), "block_observations": block,
+              "ci95": None, "repetitions": repetitions}
+    if n < block * 5:
+        return result
+    rng = np.random.default_rng(SEED)
+    stats = np.empty(repetitions)
+    for i in range(repetitions):
+        starts = rng.integers(0, n - block + 1, size=math.ceil(n / block))
+        sample = (starts[:, None] + np.arange(block)).ravel()[:n]
+        stats[i] = diff[sample].mean()
+    result["ci95"] = np.quantile(stats, [.025, .975]).tolist()
+    return result
+
+
+def equity_metrics(curve, trades, asset):
+    equity = np.array([1.] + [row["equity"] for row in curve])
+    peak = np.maximum.accumulate(equity)
+    drawdown = float((1 - equity / peak).max())
+    marks = pd.Series(equity[1:], index=pd.to_datetime([row["timestamp"] for row in curve], utc=True))
+    # Daily marked equity; include entry cost on the first observed day.
+    if asset in ASSETS[:3]:
+        daily = marks.resample("D").last().ffill().dropna()
+        annual = 365
+    else:
+        daily = marks.tz_convert("America/New_York").groupby(lambda t: t.date()).last()
+        annual = 252
+    returns = daily.pct_change()
+    returns.iloc[0] = daily.iloc[0] - 1
+    sd = returns.std(ddof=1)
+    sharpe = finite(returns.mean() / sd * np.sqrt(annual)) if len(returns) > 1 and sd > 1e-12 else None
+    return {"total_return_pct": float((equity[-1] - 1) * 100),
+            "annualized_sharpe": sharpe, "max_drawdown_pct": drawdown * 100,
+            "win_rate_pct": float(100 * np.mean([t["net_return"] > 0 for t in trades])) if trades else None,
+            "total_trades": len(trades), "total_orders": len(trades) * 2,
+            "daily_observations": len(daily)}
+
+
+def simulate(data, start, end, probabilities, asset, *, use_volume_gate=True, buy_hold=False):
+    """Long/flat, decision at t, execution at close of grid t+1 strictly after t.
+
+    Missing prior-hour signal exits at next observed close; never fabricate
+    prices during closure. Keep cash otherwise. Terminal liquidation is charged.
+    """
+    marks = data.loc[start:end].dropna(subset=["close"])
+    marks = marks.loc[marks.price_close_at > start]
+    if len(marks) < 2:
+        raise ValueError("Backtest requires at least two observed prices")
+    cash, units, entry_cash, entry_time, entry_signal = 1., 0., None, None, None
+    trades, curve = [], []
+    for i, (t, row) in enumerate(marks.iterrows()):
+        decision = t - HOUR
+        actual = row.price_close_at
+        price = float(row.close)
+        eligible = (decision >= start and actual > decision and decision in probabilities.index)
+        probability = float(probabilities.loc[decision]) if eligible else np.nan
+        z = float(data.loc[decision, "volume_zscore"]) if eligible else np.nan
+        wanted = bool((buy_hold or (eligible and probability > PROB_THRESHOLD
+                                    and (not use_volume_gate or z > Z_THRESHOLD))) and i < len(marks)-1)
+        if units and not wanted:
+            cash = units * price * (1 - COST)
+            trades.append({"entry_at": iso(entry_time), "exit_at": iso(actual),
+                           "signal_at": iso(entry_signal) if entry_signal is not None else None,
+                           "net_return": float(cash / entry_cash - 1)})
+            units = 0.
+        elif not units and wanted:
+            entry_cash, entry_time = cash, actual
+            entry_signal = None if buy_hold else decision
+            units = cash * (1 - COST) / price
+            cash = 0.
+        curve.append({"timestamp": iso(actual), "decision_at": iso(t),
+                      "equity": float(cash + units * price), "position": int(units > 0)})
+    return {"metrics": equity_metrics(curve, trades, asset), "equity_curve": curve, "trades": trades}
+
+
+def lead_lag(data, start, end):
+    output = []
+    for h in range(1, 9):
+        ret = forward_returns(data, h)
+        # Lead–lag endpoints must also land within the evaluation period.
+        mask = (data.index >= start) & (data.index + h * HOUR <= end)
+        x, y = data.loc[mask, "sentiment_index"], ret.loc[mask]
+        valid = x.notna() & y.notna()
+        output.append({"horizon_hours": h, "pearson_r": correlation(x, y, "pearson"),
+                       "spearman_ic": correlation(x, y), "n": int(valid.sum())})
+    return output
+
+
+def forecast_window(asset, reference, decision, hours):
+    target = reference + hours * HOUR
+    if asset in ASSETS[:3]:
+        return "continuous_market"
+    import exchange_calendars as xcals
+    calendar = xcals.get_calendar("XNYS")
+    session = pd.Timestamp(reference.tz_convert("America/New_York").date())
+    if not calendar.is_session(session):
+        return "outside_regular_session"
+    if calendar.session_open(session) < reference < target <= calendar.session_close(session) and target > decision:
+        return "within_regular_session"
+    return "outside_regular_session"
+
+
+def run_horizon(data, asset, hours):
+    rows = labelled(data, hours)
+    fit, cal, oos = chronological_split(rows)
+    if not fit[SENTIMENT_FEATURES].notna().any().all():
+        raise ValueError("At least one sentiment feature lacks all training observations; check archive coverage")
+    # Latest available close can have no forward label; score it, never fit to it.
+    latest = data.loc[data.close.notna()].iloc[[-1]]
+    test_start = oos.index[0]
+    test_end = oos.index[-1] + hours * HOUR
+    comparison, signals, forecasts = {}, {}, {}
+    # Predict all eligible observed decision rows through OOS, not just rows with
+    # an eventually available target. Otherwise missing future data would gate trades.
+    candidates = data.loc[test_start:test_end].dropna(subset=["close"])
+    for name in ("logistic", "xgboost"):
+        models = {}
+        for version, columns in (("price_only", PRICE_FEATURES),
+                                 ("price_sentiment", PRICE_FEATURES + SENTIMENT_FEATURES)):
+            model = fit_model(name, columns, fit, cal)
+            prob = model.predict(oos)
+            models[version] = prob
+            comparison[f"{name}_{version}"] = evaluate(oos, prob)
+            signals[f"{name}_{version}"] = pd.Series(model.predict(candidates), index=candidates.index)
+            if version == "price_sentiment":
+                up = float(model.predict(latest)[0])
+                forecasts[name] = {"as_of": iso(latest.index[0]), "reference_price_at": iso(latest.price_close_at.iloc[0]),
+                                   "reference_price": float(latest.close.iloc[0]),
+                                   "target_decision_at": iso(latest.index[0] + hours * HOUR),
+                                   "target_reference_at": iso(latest.price_close_at.iloc[0] + hours * HOUR),
+                                   "market_window_status": forecast_window(asset, latest.price_close_at.iloc[0], latest.index[0], hours),
+                                   "upside_probability": up,
+                                   "downside_probability": 1 - up,
+                                   "calibration_slope": float(model.calibrator.coef_[0, 0]),
+                                   "feature_attribution": model.attribution(latest)}
+        comparison[f"{name}_incremental"] = paired_brier_interval(
+            oos, models["price_only"], models["price_sentiment"], asset)
+    comparison["training_prior"] = evaluate(oos, np.full(len(oos), fit.target.mean()))
+    # Pre-declared XGBoost primary; logistic reported as robustness, never pick OOS winner.
+    results = {}
+    for name in ("logistic", "xgboost"):
+        results[f"{name}_full"] = simulate(data, test_start, test_end,
+                                          signals[f"{name}_price_sentiment"], asset)
+        results[f"{name}_baseline"] = simulate(data, test_start, test_end,
+                                              signals[f"{name}_price_only"], asset, use_volume_gate=False)
+        results[f"{name}_baseline_matched_gate"] = simulate(data, test_start, test_end,
+                                                           signals[f"{name}_price_only"], asset)
+    results["buy_hold"] = simulate(data, test_start, test_end, pd.Series(dtype=float), asset, buy_hold=True)
+    primary = comparison["xgboost_incremental"]
+    base, full = comparison["xgboost_price_only"], comparison["xgboost_price_sentiment"]
+    net_full = results["xgboost_full"]["metrics"]["total_return_pct"]
+    net_baseline = results["xgboost_baseline_matched_gate"]["metrics"]["total_return_pct"]
+    evidence = {
+        "auc_delta": full["roc_auc"] - base["roc_auc"] if full["roc_auc"] is not None and base["roc_auc"] is not None else None,
+        "net_return_delta_vs_matched_gate_pct_points": net_full - net_baseline,
+        "net_return_delta_vs_buy_hold_pct_points": net_full - results["buy_hold"]["metrics"]["total_return_pct"],
+        "brier_ci_excludes_zero_favourably": bool(primary["ci95"] is not None and primary["ci95"][0] > 0),
+        "interpretation": "Single holdout; association and economic performance are evidence, not proof of persistent alpha.",
+    }
+    return {"horizon_hours": hours, "evidence": evidence, "split": {
+                "train_fraction": .70, "labels_total": len(rows), "fit_n": len(fit),
+                "calibration_n": len(cal), "oos_n": len(oos),
+                "train_initial_n": int(len(rows)*.70),
+                "purged_n": int(len(rows)*.70)-len(fit)-len(cal),
+                "fit_end": iso(fit.index[-1]), "fit_last_label_at": iso(fit.label_end.max()),
+                "calibration_start": iso(cal.index[0]), "calibration_last_label_at": iso(cal.label_end.max()),
+                "oos_start": iso(test_start), "oos_last_label_decision": iso(oos.index[-1]),
+                "oos_market_end": iso(test_end)},
+            "metrics": comparison, "forecast": forecasts, "backtest": results,
+            "oos_lead_lag": lead_lag(data, test_start, test_end),
+            "oos_predictions": [{"timestamp": iso(t), "target": int(row.target),
+                                 "forward_return": float(row.forward_return),
+                                 **{k: float(s.loc[t]) for k,s in signals.items()}}
+                                for t,row in oos.iterrows()]}
+
+
+def run(path, asset):
+    data = build_model_features(load_features(path, asset))
+    provenance = str(data.post_data_kind.iloc[0])
+    manifest_path = path.with_suffix(".json")
+    manifest = json.loads(manifest_path.read_text()) if manifest_path.exists() else None
+    if manifest and manifest.get("asset") != asset:
+        raise ValueError("Manifest asset disagrees with Parquet")
+    with path.open("rb") as handle:
+        digest = hashlib.file_digest(handle, "sha256").hexdigest()
+    output = {"schema_version": "pulse.quant.v1", "asset": asset,
+              "market_regime": "CRYPTO" if asset in ASSETS[:3] else "US_EQUITIES",
+              "data_kind": provenance, "data_sha256": digest,
+              "data_start": iso(data.index[0]), "data_end": iso(data.index[-1]),
+              "generated_at": iso(pd.Timestamp.now(tz="UTC")),
+              "forecast_status": "historical_as_of_not_live", "primary_model": "xgboost",
+              "price_reference": {"exact_close_rows": int(data.price_close_at.eq(data.index.to_series()).sum()),
+                                  "observed_close_rows": int(data.close.notna().sum())},
+              "methodology": {"fee_per_side": FEE, "slippage_per_side": SLIPPAGE, "total_cost_per_side": COST,
+                              "upside_threshold": PROB_THRESHOLD, "volume_zscore_threshold": Z_THRESHOLD,
+                              "execution": "next_hour_observed_close; missing_signal_flat; forced_terminal_exit",
+                              "annualization": "daily_returns_365_crypto_252_equity; zero_risk_free",
+                              "price_features": PRICE_FEATURES, "sentiment_features": SENTIMENT_FEATURES,
+                              "calibration": "independent_trailing_training_sigmoid",
+                              "attribution": "additive_calibrated_log_odds_not_causal",
+                              "source_limit": "Point-in-time archive coverage, corporate actions and NLP accuracy require independent audit."},
+              "source_manifest": manifest,
+              "horizons": {f"{h}h": run_horizon(data, asset, h) for h in HORIZONS}}
+    return output
+
+
+def write_json(output, path):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=path.name, suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            json.dump(output, handle, allow_nan=False, indent=2)
+            handle.write("\n")
+        os.replace(tmp, path)
+    finally:
+        Path(tmp).unlink(missing_ok=True)
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--asset", required=True, choices=ASSETS)
+    p.add_argument("--input", type=Path, help="Defaults to exports/processed_features_ASSET.parquet")
+    p.add_argument("--output-dir", type=Path, default=Path("exports"))
+    args = p.parse_args(argv)
+    logging.basicConfig(level=logging.INFO)
+    path = args.input or Path("exports") / f"processed_features_{args.asset}.parquet"
+    output = run(path, args.asset)
+    for h, result in output["horizons"].items():
+        print(f"\n{args.asset} | {h} | {output['data_kind']} | OOS only")
+        table = {k:v for k,v in result["metrics"].items() if not k.endswith("_incremental")}
+        print(pd.DataFrame(table).T.to_string(float_format=lambda x: f"{x:.5f}"))
+        print("\nPaired Brier improvement (positive favours sentiment):")
+        for name in ("logistic", "xgboost"):
+            print(name, result["metrics"][f"{name}_incremental"])
+        print("\nNet-of-cost trading:")
+        print(pd.DataFrame({k:v["metrics"] for k,v in result["backtest"].items()}).T.to_string(
+            float_format=lambda x: f"{x:.4f}"))
+    destination = args.output_dir / f"pulse_output_{args.asset}.json"
+    write_json(output, destination)
+    LOG.info("Saved %s", destination)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

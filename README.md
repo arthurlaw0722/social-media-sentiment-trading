@@ -106,3 +106,7 @@ MIT licence; see [LICENSE](LICENSE).
 ## Historical NLP pipeline
 
 Build timestamped CryptoBERT/FinBERT research features from authorized historical posts and public OHLCV. See [NLP pipeline](NLP_PIPELINE.md) for installation, source limitations, and Parquet schema. This is separate from the browser simulation.
+
+## Quantitative validation
+
+Run the separate [hourly OOS backtest engine](BACKTEST_ENGINE.md) on the NLP Parquet output to compare calibrated Logistic Regression and XGBoost price-only vs price-plus-sentiment models, with purged chronological splits, net-of-cost execution and a versioned JSON export. No actual market alpha result is claimed by the synthetic software tests. The React simulator remains unchanged.
