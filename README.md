@@ -110,3 +110,7 @@ Build timestamped CryptoBERT/FinBERT research features from authorized historica
 ## Quantitative validation
 
 Run the separate [hourly OOS backtest engine](BACKTEST_ENGINE.md) on the NLP Parquet output to compare calibrated Logistic Regression and XGBoost price-only vs price-plus-sentiment models, with purged chronological splits, net-of-cost execution and a versioned JSON export. No actual market alpha result is claimed by the synthetic software tests. The React simulator remains unchanged.
+
+## Research API
+
+[FastAPI setup and endpoints](API_SERVER.md) · [Typed React API client](web/src/api/pulseClient.ts). The service returns time-windowed calibrated research and scores new text using the original NLP model plus a frozen conditional forecast. It is not hosted on GitHub Pages and has not replaced the simulated dashboard.

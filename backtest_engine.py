@@ -412,6 +412,18 @@ def run_horizon(data, asset, hours):
                                 for t,row in oos.iterrows()]}
 
 
+def export_market_history(data):
+    """Last seven days of aggregate observations; no private raw texts."""
+    columns = ["close", "sentiment_index", "sentiment_momentum", "volume_zscore",
+               "sentiment_weight_sum", "sentiment_weighted_score_sum", "sentiment_unweighted_score_sum"]
+    return [
+        {"timestamp":iso(t), "price_close_at":iso(row.price_close_at) if pd.notna(row.price_close_at) else None,
+         "post_volume":int(row.post_volume) if "post_volume" in row and pd.notna(row.post_volume) else None,
+         **{col:finite(row[col]) if col in row and pd.notna(row[col]) else None for col in columns}}
+        for t,row in data.tail(168).iterrows()
+    ]
+
+
 def run(path, asset):
     data = build_model_features(load_features(path, asset))
     provenance = str(data.post_data_kind.iloc[0])
@@ -438,6 +450,7 @@ def run(path, asset):
                               "attribution": "additive_calibrated_log_odds_not_causal",
                               "source_limit": "Point-in-time archive coverage, corporate actions and NLP accuracy require independent audit."},
               "source_manifest": manifest,
+              "market_history": export_market_history(data),
               "horizons": {f"{h}h": run_horizon(data, asset, h) for h in HORIZONS}}
     return output
 

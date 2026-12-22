@@ -39,3 +39,5 @@ python -m pytest tests/test_nlp_pipeline.py -q
 ```
 
 Tests cover exact filtering totals, availability and future engagement, label maps, feature boundaries, rolling-volume math, future mutation, price adapter pagination/session boundaries, and Parquet round-trip. Tests inject deterministic classifier scores and provider fixtures; that is not a validation of model accuracy or service access.
+
+For incremental counterfactual scoring, the Parquet also retains non-identifying hourly sufficient statistics (`sentiment_weight_sum`, `sentiment_weighted_score_sum`, `sentiment_unweighted_score_sum`). The [FastAPI service](API_SERVER.md) uses these to add a unit-weight post without inventing metadata or re-fitting historical models.

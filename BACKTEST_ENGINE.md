@@ -63,3 +63,5 @@ python -m pytest tests/test_backtest_engine.py -q
 ```
 
 Tests generate deterministic labelled synthetic fixture Parquet using the actual NLP aggregation function. They exercise both market regimes, interval alignment, chronological purges, prefix invariance, preprocessing, cost accounting, no-trade outcomes, both horizons and model families, attribution additivity, and strict JSON export. They validate software mechanics, not financial alpha.
+
+The exporter also includes the final 168 hourly aggregate market rows in optional `market_history`, allowing the [FastAPI service](API_SERVER.md) to serve chart data from JSON alone. POST inference separately needs matching Parquet to reconstruct the frozen models.

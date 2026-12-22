@@ -149,6 +149,242 @@
         "4h"
       ],
       "additionalProperties": false
+    },
+    "dashboard": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "start": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "end": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "$ref": "#/$defs/dashboard_frame"
+                }
+              ]
+            },
+            "rows": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/dashboard_frame"
+              }
+            },
+            "quotes": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/dashboard_frame"
+              }
+            },
+            "index": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "total": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0
+            },
+            "discarded": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0
+            },
+            "flagged": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0
+            },
+            "active": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "bucketMinutes": {
+              "const": 60
+            },
+            "events": {
+              "type": "array",
+              "maxItems": 0
+            },
+            "themes": {
+              "type": "array",
+              "maxItems": 0
+            },
+            "feed_available": {
+              "const": false
+            },
+            "per_hour_spam_stats_available": {
+              "const": false
+            },
+            "spam_filter_applied": {
+              "const": true
+            },
+            "spam_filter_toggle_available": {
+              "const": false
+            }
+          },
+          "required": [
+            "start",
+            "end",
+            "rows",
+            "quotes",
+            "index",
+            "total",
+            "discarded",
+            "flagged",
+            "active",
+            "bucketMinutes",
+            "events",
+            "themes",
+            "feed_available",
+            "per_hour_spam_stats_available",
+            "spam_filter_applied",
+            "spam_filter_toggle_available"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "window": {
+      "type": "object",
+      "properties": {
+        "timeframe": {
+          "enum": [
+            "1H",
+            "4H",
+            "24H",
+            "7D"
+          ]
+        },
+        "start": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "end": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "metrics_scope": {
+          "const": "full_oos"
+        },
+        "array_scope": {
+          "const": "requested_window"
+        },
+        "equity_basis": {
+          "const": "full_oos_normalized"
+        }
+      },
+      "required": [
+        "timeframe",
+        "start",
+        "end",
+        "metrics_scope",
+        "array_scope",
+        "equity_basis"
+      ],
+      "additionalProperties": false
+    },
+    "market_history": {
+      "type": "array",
+      "maxItems": 168,
+      "items": {
+        "type": "object",
+        "properties": {
+          "timestamp": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "price_close_at": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "type": "string",
+                "format": "date-time"
+              }
+            ]
+          },
+          "post_volume": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "close": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "sentiment_index": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "sentiment_momentum": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "volume_zscore": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "sentiment_weight_sum": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "sentiment_weighted_score_sum": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "sentiment_unweighted_score_sum": {
+            "type": [
+              "number",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "timestamp",
+          "price_close_at",
+          "post_volume",
+          "close",
+          "sentiment_index",
+          "sentiment_momentum",
+          "volume_zscore",
+          "sentiment_weight_sum",
+          "sentiment_weighted_score_sum",
+          "sentiment_unweighted_score_sum"
+        ],
+        "additionalProperties": false
+      }
     }
   },
   "required": [
@@ -790,6 +1026,103 @@
         "backtest",
         "oos_lead_lag",
         "oos_predictions"
+      ],
+      "additionalProperties": false
+    },
+    "dashboard_frame": {
+      "type": "object",
+      "properties": {
+        "time": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "price": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "priceTime": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "posts": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "seen": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "excluded": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "flagged": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "scoreSum": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "sentiment": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "momentum": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "hourSentiment": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "hourVolume": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "z": {
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "time",
+        "price",
+        "priceTime",
+        "posts",
+        "seen",
+        "excluded",
+        "flagged",
+        "scoreSum",
+        "sentiment",
+        "momentum",
+        "hourSentiment",
+        "hourVolume",
+        "z"
       ],
       "additionalProperties": false
     }

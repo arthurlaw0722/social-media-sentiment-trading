@@ -174,34 +174,40 @@ def label_indices(id2label):
     return pos, neg, neut
 
 
+def load_sentiment_predictor(asset: str, device="auto", revision=None):
+    """Load one reusable model/tokenizer pair; no remote executable code."""
+    import torch
+    from transformers import AutoTokenizer, AutoModelForSequenceClassification
+    from huggingface_hub import HfApi
+    model_name = ASSETS[asset][1]
+    if device == "auto":
+        device = "cuda" if torch.cuda.is_available() else "mps" if torch.backends.mps.is_available() else "cpu"
+    revision = revision or HfApi().model_info(model_name).sha
+    tokenizer = AutoTokenizer.from_pretrained(model_name, revision=revision, trust_remote_code=False)
+    model = AutoModelForSequenceClassification.from_pretrained(model_name, revision=revision,
+                                                              trust_remote_code=False, use_safetensors=True).to(device).eval()
+    pos, neg, _ = label_indices(model.config.id2label)
+    def predictor(texts):
+        encoded = tokenizer(texts, padding=True, truncation=True, max_length=128 if asset in ("BTC","ETH","SOL") else 256,
+                            return_tensors="pt")
+        with torch.inference_mode():
+            probs = model(**{k:v.to(device) for k,v in encoded.items()}).logits.float().softmax(-1).cpu().numpy()
+        return probs[:,pos]-probs[:,neg]
+    return predictor, {"model":model_name,"revision":revision,"device":device}
+
+
 def compute_sentiment(posts: pd.DataFrame, asset: str, batch_size=32, device="auto",
                       revision=None, *, predictor: Callable | None = None) -> tuple[pd.DataFrame, dict]:
     """Full softmax p(positive)-p(negative), optional explicit test predictor."""
     result = posts.copy()
     if len(result) == 0:
         raise ValueError("No usable posts after spam filtering")
-    model_name = ASSETS[asset][1]
     if batch_size < 1:
         raise ValueError("batch_size must be positive")
     if predictor is None:
-        import torch
-        from transformers import AutoTokenizer, AutoModelForSequenceClassification
-        from huggingface_hub import HfApi
-        if device == "auto":
-            device = "cuda" if torch.cuda.is_available() else "mps" if torch.backends.mps.is_available() else "cpu"
-        revision = revision or HfApi().model_info(model_name).sha
-        tokenizer = AutoTokenizer.from_pretrained(model_name, revision=revision, trust_remote_code=False)
-        model = AutoModelForSequenceClassification.from_pretrained(model_name, revision=revision,
-                                                                  trust_remote_code=False, use_safetensors=True).to(device).eval()
-        pos, neg, _ = label_indices(model.config.id2label)
-        def predictor(texts):
-            encoded = tokenizer(texts, padding=True, truncation=True, max_length=128 if asset in ("BTC","ETH","SOL") else 256,
-                                return_tensors="pt")
-            with torch.inference_mode():
-                probs = model(**{k:v.to(device) for k,v in encoded.items()}).logits.float().softmax(-1).cpu().numpy()
-            return probs[:,pos]-probs[:,neg]
+        predictor, info = load_sentiment_predictor(asset, device, revision)
     else:
-        device="injected-test-predictor"
+        info = {"model":ASSETS[asset][1],"revision":revision,"device":"injected-test-predictor"}
     values = []
     for i in range(0,len(result),batch_size):
         texts = result["text"].iloc[i:i+batch_size].tolist()
@@ -211,8 +217,7 @@ def compute_sentiment(posts: pd.DataFrame, asset: str, batch_size=32, device="au
         values.extend(slang_override(text, score) for text,score in zip(texts,scores))
     result["sentiment_score"] = values
     result["influence_weight"] = influence_weights(result)
-    return result, {"model":model_name,"revision":revision,"device":device,
-                    "point_in_time_weighted_posts":int(result["followers"].notna().sum())}
+    return result, {**info, "point_in_time_weighted_posts":int(result["followers"].notna().sum())}
 
 
 def retry(call, attempts=3):
@@ -317,6 +322,10 @@ def build_features(posts: pd.DataFrame, prices: pd.DataFrame, start, end) -> pd.
     observed=out["post_volume"].gt(0)
     avg=out["weighted_score"].div(out["weight_sum"].where(out["weight_sum"].gt(0))).fillna(out["mean_score"])
     out["sentiment_index"]=(50*(1+avg)).where(observed)
+    # Non-identifying sufficient statistics for exact incremental inference.
+    out["sentiment_weight_sum"]=out["weight_sum"].fillna(0)
+    out["sentiment_weighted_score_sum"]=out["weighted_score"].fillna(0)
+    out["sentiment_unweighted_score_sum"]=(out["mean_score"]*out["post_volume"]).fillna(0)
     out["positive_ratio"]=out["positive"].div(out["post_volume"].where(observed))
     out["negative_ratio"]=out["negative"].div(out["post_volume"].where(observed))
     out["ema_1h"]=out["sentiment_index"].ewm(span=1,adjust=False,ignore_na=False).mean().where(observed)
