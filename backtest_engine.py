@@ -33,6 +33,8 @@ SENTIMENT_FEATURES = ["sentiment_index", "sentiment_momentum",
 COVERAGE_FEATURES = ["hours_since_last_post", "decayed_sentiment", "posts_in_last_3h"]
 WF_SENTIMENT_FEATURES = SENTIMENT_FEATURES + COVERAGE_FEATURES
 WF_INITIAL_DAYS, WF_STEP_DAYS, WF_QUANTILE, WF_ACTIVE_MIN = 90, 14, .90, 3
+WF_EXIT_QUANTILE = .75
+FROZEN_ARCHIVE_END = pd.Timestamp("2026-10-21T16:00:00Z")
 PRICE_FEATURES = ["return_1h", "return_2h", "return_4h", "return_24h",
                   "volatility_6h", "volatility_24h", "log_volume",
                   "volume_relative_24h"]
@@ -293,7 +295,7 @@ def equity_metrics(curve, trades, asset):
             "daily_observations": len(daily)}
 
 
-def simulate(data, start, end, probabilities, asset, *, use_volume_gate=True, buy_hold=False, desired_positions=None):
+def simulate(data, start, end, probabilities, asset, *, use_volume_gate=True, buy_hold=False, desired_positions=None, exit_positions=None, min_hold_hours=0):
     """Long/flat, decision at t, execution at close of grid t+1 strictly after t.
 
     Missing prior-hour signal exits at next observed close; never fabricate
@@ -303,6 +305,7 @@ def simulate(data, start, end, probabilities, asset, *, use_volume_gate=True, bu
     marks = marks.loc[marks.price_close_at > start]
     if len(marks) < 2:
         raise ValueError("Backtest requires at least two observed prices")
+    if min_hold_hours<0: raise ValueError("Minimum holding period must be nonnegative")
     cash, units, entry_cash, entry_time, entry_signal = 1., 0., None, None, None
     trades, curve = [], []
     for i, (t, row) in enumerate(marks.iterrows()):
@@ -316,12 +319,21 @@ def simulate(data, start, end, probabilities, asset, *, use_volume_gate=True, bu
             signal = eligible and bool(desired_positions.get(decision, False))
         else:
             signal = eligible and probability > PROB_THRESHOLD and (not use_volume_gate or z > Z_THRESHOLD)
-        wanted = bool((buy_hold or signal) and i < len(marks)-1)
+        terminal = i == len(marks)-1
+        held = float((actual-entry_time)/HOUR) if units else 0.
+        if units and exit_positions is not None and not buy_hold:
+            # An exit signal cannot break the minimum hold. The overall final
+            # close is the sole mandatory liquidation exception.
+            exit_signal = not eligible or bool(exit_positions.get(decision, True))
+            wanted = not terminal and (held < min_hold_hours or not exit_signal)
+        else:
+            wanted = bool((buy_hold or signal) and not terminal)
         if units and not wanted:
             cash = units * price * (1 - COST)
             trades.append({"entry_at": iso(entry_time), "exit_at": iso(actual),
                            "signal_at": iso(entry_signal) if entry_signal is not None else None,
-                           "net_return": float(cash / entry_cash - 1)})
+                           "net_return": float(cash / entry_cash - 1),
+                           "hold_hours":held,"exit_reason":"terminal_liquidation" if terminal else "policy_exit"})
             units = 0.
         elif not units and wanted:
             entry_cash, entry_time = cash, actual
@@ -330,7 +342,12 @@ def simulate(data, start, end, probabilities, asset, *, use_volume_gate=True, bu
             cash = 0.
         curve.append({"timestamp": iso(actual), "decision_at": iso(t),
                       "equity": float(cash + units * price), "position": int(units > 0)})
-    return {"metrics": equity_metrics(curve, trades, asset), "equity_curve": curve, "trades": trades}
+    metrics=equity_metrics(curve,trades,asset)
+    # Same exact fills ignoring the fees/slippage, not a different backtest.
+    gross=float(np.prod([(1+t["net_return"])/(1-COST)**2 for t in trades])-1)*100
+    metrics.update({"same_fills_gross_return_pct":gross,"cost_drag_pct_points":gross-metrics["total_return_pct"],
+                    "mean_hold_hours":float(np.mean([t["hold_hours"] for t in trades])) if trades else None})
+    return {"metrics": metrics, "equity_curve": curve, "trades": trades}
 
 
 def lead_lag(data, start, end):
@@ -451,10 +468,15 @@ def walk_forward_partitions(rows, cutoff):
     return fit,cal,policy,n
 
 
-def fold_model(name, columns, fit, cal, policy):
+def fold_policy(name, columns, fit, cal, policy):
     model=fit_model(name,columns,fit,cal)
-    threshold=float(np.quantile(model.predict(policy),WF_QUANTILE))
-    return model,threshold
+    scores=model.predict(policy)
+    return model,float(np.quantile(scores,WF_QUANTILE)),float(np.quantile(scores,WF_EXIT_QUANTILE))
+
+
+def fold_model(name, columns, fit, cal, policy):
+    model,entry,_=fold_policy(name,columns,fit,cal,policy)
+    return model,entry
 
 
 def conditional_eval(oos, signals):
@@ -467,19 +489,21 @@ def conditional_eval(oos, signals):
     return out
 
 
-def run_walk_forward_horizon(data,asset,hours):
+def run_walk_forward_horizon(data,asset,hours,*,holdout_start=None):
     """90 calendar days then refit every 14 calendar days on expanding history."""
     if not set(COVERAGE_FEATURES).issubset(data):
         raise ValueError("Walk-forward requires completed hourly post_volume")
     rows=labelled(data,hours)
-    start=data.index[0]+pd.Timedelta(days=WF_INITIAL_DAYS)
+    earliest=data.index[0]+pd.Timedelta(days=WF_INITIAL_DAYS)
+    start=earliest if holdout_start is None else pd.Timestamp(holdout_start)
+    if start<earliest: raise ValueError("Fresh holdout needs at least 90 preceding calendar days")
     end=data.loc[data.close.notna()].index[-1]
     if start>=end or len(rows.loc[rows.index>=start])<MIN_OOS:
         raise ValueError("Need more than 90 days plus sufficient subsequent labelled data for walk-forward")
     models=("logistic","xgboost")
     variants=(("price_only",PRICE_FEATURES),("price_sentiment",PRICE_FEATURES+WF_SENTIMENT_FEATURES))
     keys=[f"{name}_{version}" for name in models for version,_ in variants]
-    parts={k:[] for k in keys}; threshold_parts={k:[] for k in keys}
+    parts={k:[] for k in keys}; threshold_parts={k:[] for k in keys}; exit_parts={k:[] for k in keys}
     fold_parts=[]; prior_parts=[]; records=[]; forecasts={}
     latest=data.loc[data.close.notna()].iloc[[-1]]
     cutoff=start
@@ -501,15 +525,17 @@ def run_walk_forward_horizon(data,asset,hours):
                 "fit_end":iso(fit.index[-1]),"fit_last_label_at":iso(fit.label_end.max()),
                 "calibration_start":iso(cal.index[0]),"calibration_last_label_at":iso(cal.label_end.max()),
                 "policy_start":iso(policy.index[0]),"policy_last_label_at":iso(policy.label_end.max()),
-                "oos_n":len(fold_oos),"thresholds":{}}
+                "oos_n":len(fold_oos),"thresholds":{},"exit_thresholds":{}}
         for name in models:
             for version,columns in variants:
                 key=f"{name}_{version}"
-                model,q=fold_model(name,columns,fit,cal,policy)
+                model,q,q_exit=fold_policy(name,columns,fit,cal,policy)
                 p=model.predict(candidates)
                 parts[key].append(pd.Series(p,index=candidates.index))
                 threshold_parts[key].append(pd.Series(q,index=candidates.index))
                 record["thresholds"][key]=q
+                exit_parts[key].append(pd.Series(q_exit,index=candidates.index))
+                record["exit_thresholds"][key]=q_exit
                 if version=="price_sentiment" and latest.index[0] in candidates.index:
                     up=float(model.predict(latest)[0])
                     forecasts[name]={"as_of":iso(latest.index[0]),"reference_price_at":iso(latest.price_close_at.iloc[0]),
@@ -519,13 +545,14 @@ def run_walk_forward_horizon(data,asset,hours):
                         "market_window_status":forecast_window(asset,latest.price_close_at.iloc[0],latest.index[0],hours),
                         "upside_probability":up,"downside_probability":1-up,
                         "calibration_slope":float(model.calibrator.coef_[0,0]),"feature_attribution":model.attribution(latest),
-                        "policy_threshold":q,"trained_before":iso(cutoff)}
+                        "policy_threshold":q,"exit_policy_threshold":q_exit,"trained_before":iso(cutoff)}
         fold_parts.append(pd.Series(fold_id,index=candidates.index))
         prior_parts.append(pd.Series(float(fit.target.mean()),index=candidates.index))
         records.append(record)
         cutoff=stop
     signals={k:pd.concat(v) for k,v in parts.items()}
     thresholds={k:pd.concat(v) for k,v in threshold_parts.items()}
+    exit_thresholds={k:pd.concat(v) for k,v in exit_parts.items()}
     fold_index=pd.concat(fold_parts)
     oos=rows.loc[(rows.index>=start)&rows.index.isin(fold_index.index)]
     if len(oos)<MIN_OOS or not oos.index.is_unique:
@@ -543,9 +570,13 @@ def run_walk_forward_horizon(data,asset,hours):
         act=data.posts_in_last_3h.reindex(signals[full].index).ge(WF_ACTIVE_MIN)
         full_wanted=signals[full].gt(thresholds[full])&act
         base_wanted=signals[base].gt(thresholds[base])
-        for suffix,key,wanted in (("full",full,full_wanted),("baseline",base,base_wanted),
-                                  ("baseline_matched_gate",base,base_wanted&act)):
-            results[f"{name}_{suffix}"]=simulate(data,start,end,signals[key],asset,desired_positions=wanted)
+        full_exit=signals[full].lt(exit_thresholds[full])|~act
+        base_exit=signals[base].lt(exit_thresholds[base])
+        for suffix,key,wanted,exit_signal in (("full",full,full_wanted,full_exit),
+                    ("baseline",base,base_wanted,base_exit),
+                    ("baseline_matched_gate",base,base_wanted&act,base_exit|~act)):
+            results[f"{name}_{suffix}"]=simulate(data,start,end,signals[key],asset,
+                        desired_positions=wanted,exit_positions=exit_signal,min_hold_hours=hours)
     results["buy_hold"]=simulate(data,start,end,pd.Series(dtype=float),asset,buy_hold=True)
     base,full=comparison["xgboost_price_only"],comparison["xgboost_price_sentiment"]
     ret=results["xgboost_full"]["metrics"]["total_return_pct"]
@@ -563,7 +594,8 @@ def run_walk_forward_horizon(data,asset,hours):
                 "calibration_start":initial["calibration_start"],"calibration_last_label_at":initial["calibration_last_label_at"],
                 "oos_start":iso(start),"oos_last_label_decision":iso(oos.index[-1]),"oos_market_end":iso(end)},
             "walk_forward":{"initial_days":WF_INITIAL_DAYS,"step_days":WF_STEP_DAYS,"quantile":WF_QUANTILE,
-                "active_min_posts":WF_ACTIVE_MIN,"folds":records,"split_summary_scope":"first_fold"},
+                "active_min_posts":WF_ACTIVE_MIN,"folds":records,"split_summary_scope":"first_fold",
+                "exit_quantile":WF_EXIT_QUANTILE,"min_hold_hours":hours},
             "conditional_metrics":conditional_eval(oos,signals),
             "metrics":comparison,"forecast":forecasts,"backtest":results,"oos_lead_lag":lead_lag(data,start,end),
             "oos_predictions":[{"timestamp":iso(t),"target":int(row.target),"forward_return":float(row.forward_return),
@@ -584,10 +616,12 @@ def export_market_history(data):
     ]
 
 
-def run(path, asset, mode="walk_forward"):
+def run(path, asset, mode="walk_forward", *, holdout_start=None):
     if mode not in ("static","walk_forward"):
         raise ValueError("Unknown validation mode")
     data = build_model_features(load_features(path, asset))
+    if holdout_start is not None and (mode!="walk_forward" or pd.Timestamp(holdout_start)<=FROZEN_ARCHIVE_END):
+        raise ValueError("Fresh holdout must start at or after the frozen archive end")
     provenance = str(data.post_data_kind.iloc[0])
     manifest_path = path.with_suffix(".json")
     manifest = json.loads(manifest_path.read_text()) if manifest_path.exists() else None
@@ -613,14 +647,19 @@ def run(path, asset, mode="walk_forward"):
                               "source_limit": "Point-in-time archive coverage, corporate actions and NLP accuracy require independent audit."},
               "source_manifest": manifest,
               "market_history": export_market_history(data),
-              "horizons": {f"{h}h": (run_walk_forward_horizon if mode=="walk_forward" else run_horizon)(data, asset, h) for h in HORIZONS}}
+              "horizons": {f"{h}h": (run_walk_forward_horizon(data,asset,h,holdout_start=holdout_start) if mode=="walk_forward" else run_horizon(data,asset,h)) for h in HORIZONS}}
     if mode=="walk_forward":
         output["validation_method"]="expanding_walk_forward"
         output["methodology"].update({"upside_threshold":None,"volume_zscore_threshold":None,
                                       "sentiment_features":WF_SENTIMENT_FEATURES,
                                       "calibration":"independent_chronological_fit_calibration_and_policy",
-                                      "entry_rule":"fold_training_policy_quantile_0.90_strictly_above_and_posts_last_3h_gte_3",
+                                      "entry_rule":"fold_training_Q90_strictly_above_and_posts_last_3h_gte_3",
+                                      "exit_rule":"fold_training_Q75_strictly_below_or_social_silent_after_horizon_min_hold",
                                       "initial_training_days":WF_INITIAL_DAYS,"refit_every_days":WF_STEP_DAYS})
+    if holdout_start is not None:
+        output["fresh_holdout"]={"start":iso(holdout_start),"end":iso(data.index[-1]),"protocol":"locked_expanding_walk_forward_v1"}
+        for horizon in output["horizons"].values():
+            horizon["evidence"]["interpretation"]="Predeclared fresh-window OOS evaluation; not evidence of persistent alpha without replication."
     return output
 
 

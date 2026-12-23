@@ -77,7 +77,7 @@ export type PulseResponse = {
   forecast_status: 'historical_as_of_not_live'; primary_model:'xgboost'
   validation_method?: 'expanding_walk_forward'
   window:{timeframe:Timeframe; start:string; end:string; metrics_scope:'full_oos';
-    array_scope:'requested_window'; equity_basis:'full_oos_normalized'}
+    array_scope:'requested_window'|'full_oos_daily_equity'; equity_basis:'full_oos_normalized'}
   dashboard: ResearchView | null
   horizons: Record<'1h'|'4h', HorizonReport>
   validation?: {dataset:Record<string,unknown>;horizons:Record<'1h'|'4h',ValidationHorizon>}

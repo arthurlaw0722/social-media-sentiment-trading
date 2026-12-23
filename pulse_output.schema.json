@@ -129,6 +129,9 @@
         },
         "refit_every_days": {
           "const": 14
+        },
+        "exit_rule": {
+          "type": "string"
         }
       },
       "required": [
@@ -303,7 +306,10 @@
           "const": "full_oos"
         },
         "array_scope": {
-          "const": "requested_window"
+          "enum": [
+            "requested_window",
+            "full_oos_daily_equity"
+          ]
         },
         "equity_basis": {
           "const": "full_oos_normalized"
@@ -445,6 +451,28 @@
     },
     "validation_method": {
       "const": "expanding_walk_forward"
+    },
+    "fresh_holdout": {
+      "type": "object",
+      "properties": {
+        "start": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "end": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "protocol": {
+          "const": "locked_expanding_walk_forward_v1"
+        }
+      },
+      "required": [
+        "start",
+        "end",
+        "protocol"
+      ],
+      "additionalProperties": false
     }
   },
   "required": [
@@ -651,6 +679,11 @@
         "trained_before": {
           "type": "string",
           "format": "date-time"
+        },
+        "exit_policy_threshold": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
         }
       },
       "required": [
@@ -699,6 +732,18 @@
         "daily_observations": {
           "type": "integer",
           "minimum": 0
+        },
+        "same_fills_gross_return_pct": {
+          "type": "number"
+        },
+        "cost_drag_pct_points": {
+          "type": "number"
+        },
+        "mean_hold_hours": {
+          "type": [
+            "number",
+            "null"
+          ]
         }
       },
       "required": [
@@ -776,6 +821,16 @@
               },
               "net_return": {
                 "type": "number"
+              },
+              "hold_hours": {
+                "type": "number",
+                "minimum": 0
+              },
+              "exit_reason": {
+                "enum": [
+                  "terminal_liquidation",
+                  "policy_exit"
+                ]
               }
             },
             "required": [
@@ -1219,6 +1274,38 @@
                       "xgboost_price_sentiment"
                     ],
                     "additionalProperties": false
+                  },
+                  "exit_thresholds": {
+                    "type": "object",
+                    "properties": {
+                      "logistic_price_only": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1
+                      },
+                      "logistic_price_sentiment": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1
+                      },
+                      "xgboost_price_only": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1
+                      },
+                      "xgboost_price_sentiment": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1
+                      }
+                    },
+                    "required": [
+                      "logistic_price_only",
+                      "logistic_price_sentiment",
+                      "xgboost_price_only",
+                      "xgboost_price_sentiment"
+                    ],
+                    "additionalProperties": false
                   }
                 },
                 "required": [
@@ -1245,6 +1332,15 @@
             },
             "split_summary_scope": {
               "const": "first_fold"
+            },
+            "exit_quantile": {
+              "const": 0.75
+            },
+            "min_hold_hours": {
+              "enum": [
+                1,
+                4
+              ]
             }
           },
           "required": [

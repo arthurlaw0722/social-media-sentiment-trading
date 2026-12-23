@@ -203,3 +203,10 @@ footer .research-link:hover{text-decoration:underline}
  .signal-split,.signal-drivers,.signal-meta{grid-column:1/-1}
  .signal-meta{justify-self:start;justify-content:start}
 }
+/* Research-only additions; the accepted terminal grids and component geometry are unchanged. */
+.empirical-table-wrap{overflow-x:auto;margin-top:8px}
+.empirical-table{width:100%;border-collapse:collapse;white-space:nowrap;font:10px var(--mono)}
+.empirical-table th,.empirical-table td{padding:7px 5px;border-bottom:1px solid #1e4759;text-align:right}
+.empirical-table th:first-child{text-align:left;text-transform:capitalize}
+.empirical-table thead{color:#a6bbca}
+.empirical-chart{width:100%;min-width:0;margin-top:8px}

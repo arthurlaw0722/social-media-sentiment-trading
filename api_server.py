@@ -28,7 +28,7 @@ import nlp_pipeline as nlp
 from backtest_engine import (
     ASSETS, HOUR, HORIZONS, PRICE_FEATURES, SENTIMENT_FEATURES, build_model_features,
     chronological_split, finite, fit_model, forecast_window, iso, labelled, load_features,
-    WF_SENTIMENT_FEATURES, COVERAGE_FEATURES, walk_forward_partitions, fold_model,
+    WF_SENTIMENT_FEATURES, COVERAGE_FEATURES, walk_forward_partitions, fold_model, fold_policy,
 )
 
 LOG = logging.getLogger(__name__)
@@ -109,7 +109,9 @@ class DataStore:
             return None
 
     def load(self, asset, require_frame=False):
-        output_path = self.root / f"pulse_output_{asset}.json"
+        output_path = self.root / f"pulse_real_{asset}.json"
+        if not output_path.is_file():
+            output_path = self.root / f"pulse_output_{asset}.json"
         parquet_path = self.root / f"processed_features_{asset}.parquet"
         with self.lock:
             signature = self.fingerprint(output_path), self.fingerprint(parquet_path)
@@ -167,7 +169,9 @@ class DataStore:
                     recorded = snapshot.payload["horizons"][f"{h}h"]["forecast"]["xgboost"]
                     if snapshot.payload.get("validation_method")=="expanding_walk_forward":
                         fit,cal,policy,_=walk_forward_partitions(labelled(frame,h),pd.Timestamp(recorded["trained_before"]))
-                        model,threshold=fold_model("xgboost",PRICE_FEATURES+WF_SENTIMENT_FEATURES,fit,cal,policy)
+                        model,threshold,exit_threshold=fold_policy("xgboost",PRICE_FEATURES+WF_SENTIMENT_FEATURES,fit,cal,policy)
+                        if "exit_policy_threshold" in recorded and not np.isclose(exit_threshold,recorded["exit_policy_threshold"],atol=1e-6,rtol=0):
+                            raise ValueError("Reconstructed exit threshold differs")
                         if not np.isclose(threshold,recorded["policy_threshold"],atol=1e-6,rtol=0):
                             raise ValueError("Reconstructed fold threshold differs")
                     else:
@@ -298,20 +302,33 @@ def dashboard_frames(frame, start, end, manifest):
             "spam_filter_applied":True,"spam_filter_toggle_available":False}
 
 
-def slice_output(snapshot, timeframe):
+def slice_output(snapshot, timeframe, full_oos=False):
     # Preserve all fitted metrics and forecasts; only slice chronological arrays.
     output = copy.deepcopy(snapshot.payload)
     end = pd.Timestamp(output["data_end"])
     start = end - TF[timeframe]*HOUR
     def inside(t):
         return start < pd.Timestamp(t) <= end
-    for h in output["horizons"].values():
-        h["oos_predictions"] = [r for r in h["oos_predictions"] if inside(r["timestamp"])]
-        for strategy in h["backtest"].values():
-            strategy["equity_curve"] = [r for r in strategy["equity_curve"] if inside(r["timestamp"])]
-            strategy["trades"] = [r for r in strategy["trades"] if inside(r["exit_at"])]
+    if not full_oos:
+        for h in output["horizons"].values():
+            h["oos_predictions"] = [r for r in h["oos_predictions"] if inside(r["timestamp"])]
+            for strategy in h["backtest"].values():
+                strategy["equity_curve"] = [r for r in strategy["equity_curve"] if inside(r["timestamp"])]
+                strategy["trades"] = [r for r in strategy["trades"] if inside(r["exit_at"])]
+    else:
+        # The UI needs full-study equity curves, not 24h fragments. Return
+        # daily marks (including exact terminal point), avoid sending every
+        # OOS prediction/trade to the chart client.
+        for h in output["horizons"].values():
+            h["oos_predictions"]=[]
+            for strategy in h["backtest"].values():
+                curve=strategy["equity_curve"]
+                by_day={}
+                for r in curve: by_day[r["timestamp"][:10]]=r
+                strategy["equity_curve"]=list(by_day.values())
+                strategy["trades"]=[]
     output["window"] = {"timeframe":timeframe,"start":iso(start),"end":iso(end),
-                        "metrics_scope":"full_oos","array_scope":"requested_window","equity_basis":"full_oos_normalized"}
+                        "metrics_scope":"full_oos","array_scope":"full_oos_daily_equity" if full_oos else "requested_window","equity_basis":"full_oos_normalized"}
     history = output.get("market_history", [])
     output["market_history"] = [r for r in history if inside(r["timestamp"])] if "market_history" in output else []
     display_frame = snapshot.frame
@@ -327,7 +344,7 @@ def slice_output(snapshot, timeframe):
 
 
 def create_app(data_dir=None, *, allow_synthetic=False, origins=None, nlp_service=None):
-    store = DataStore(data_dir or os.getenv("PULSE_DATA_DIR","exports"), allow_synthetic=allow_synthetic)
+    store = DataStore(data_dir or os.getenv("PULSE_DATA_DIR","data"), allow_synthetic=allow_synthetic)
     service = nlp_service or NLPService(os.getenv("PULSE_NLP_DEVICE","auto"))
     slots = BoundedSemaphore(2)
     app = FastAPI(title="Market Pulse Research API", version="1.0.0")
@@ -335,13 +352,13 @@ def create_app(data_dir=None, *, allow_synthetic=False, origins=None, nlp_servic
                        allow_credentials=False, allow_methods=["GET","POST"], allow_headers=["Content-Type"])
 
     @app.get("/api/v1/pulse/{asset}")
-    def pulse(asset: str, response: Response, timeframe: Literal["1H","4H","24H","7D"] = Query("24H")):
+    def pulse(asset: str, response: Response, timeframe: Literal["1H","4H","24H","7D"] = Query("24H"), full_oos: bool = Query(False)):
         asset = asset.upper()
         if asset not in ASSETS:
             raise HTTPException(404,"Unsupported asset")
         snapshot = store.load(asset)
         response.headers["Cache-Control"] = "no-store"
-        return slice_output(snapshot,timeframe)
+        return slice_output(snapshot,timeframe,full_oos)
 
     @app.post("/api/v1/predict/live")
     def live(request: PredictRequest, response: Response):
@@ -384,6 +401,12 @@ def create_app(data_dir=None, *, allow_synthetic=False, origins=None, nlp_servic
         finally:
             slots.release()
 
+    # Register static routes last so /api remains routed by FastAPI. Local
+    # full-data dashboard at http://127.0.0.1:8000/ using same-origin API.
+    from fastapi.staticfiles import StaticFiles
+    docs=Path(__file__).resolve().parent/"docs"
+    if (docs/"index.html").exists():
+        app.mount("/",StaticFiles(directory=docs,html=True),name="dashboard")
     return app
 
 

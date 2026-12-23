@@ -7,7 +7,7 @@ Real archived posts and Binance spot 1h BTC/USDT and ETH/USDT prices. No synthet
 
 First 90 calendar days for training; expanding refit every 14 days. Within each fold, chronological 70/15/15 fit/calibration/policy partitions with label purges at each boundary. Model A uses market data only; Model B adds sentiment, post age, 4-hour half-life decay toward zero, and trailing 3h clean post count. XGBoost is primary; logistic is a robustness check. **This archive was inspected in the earlier static study; these are retrospective walk-forward results, not a fresh untouched experiment.** Freeze this design and test on later independent data.
 
-Each model uses its own 90th-percentile probability computed on the independent trailing policy slice of that fold, strictly before OOS; enter above that threshold and, for B and matched-gate A, require ≥3 clean posts in the latest three hourly buckets. No guaranteed trades and no retrospective threshold fitting. Carry positions between folds, execute next observed hourly close, 15 bps per side, liquidate only at the overall end. Active = ≥3 posts/3h; silent/low = fewer (not necessarily zero). Age is in completed hourly buckets; an observed bucket resets age to zero. Before any observation, decay is neutral and age missing.
+Each model uses its own 90th-percentile entry and 75th-percentile exit probability computed on the independent trailing policy slice of that fold, strictly before OOS; enter above that threshold and, for B and matched-gate A, require ≥3 clean posts in the latest three hourly buckets. After entry, hold at least the forecast horizon (4h for 4H, 1h for 1H); then exit only below the fold policy Q75 or if social activity is silent (pure A has no social gate). Terminal liquidation is the sole minimum-hold exception. Carry positions between folds, execute next observed hourly close, 15 bps per side. Active = ≥3 posts/3h; silent/low = fewer (not necessarily zero). Age is in completed hourly buckets; an observed bucket resets age to zero. Before any observation, decay is neutral and age missing.
 
 One-sided paired circular-block bootstrap (7 UTC days, 4,999 draws, centred under H0) tests positive improvement in daily log-loss and net daily return separately. Holm correction across the eight asset × horizon × model comparisons per outcome. A retrospective study is not proof of persistent alpha. A non-significant result does not establish that no edge exists. Conditional paired log-loss uses count-weighted calendar-day block resampling retaining empty days, with a separate Holm family of 16 stratum/model/horizon/asset comparisons; fewer than 28 observed days or 30 labels is untestable. Conditional AUC and IC remain descriptive.
 
@@ -59,25 +59,25 @@ OOS 2026-07-20T17:00:00+00:00 → 2026-10-21T16:00:00+00:00; 2,231 labels; 1,510
 
 | Model pair (B vs A) | Log-loss improvement/day | raw p | Holm p | Net daily return lift (bp) | raw p | Holm p |
 |---|---:|---:|---:|---:|---:|---:|
-| logistic | -0.003490 | 0.9108 | 1.0000 | -3.74 | 0.8378 | 1.0000 |
-| xgboost | 0.000689 | 0.1648 | 1.0000 | -1.58 | 0.8408 | 1.0000 |
+| logistic | -0.003490 | 0.9108 | 1.0000 | -2.54 | 0.8564 | 1.0000 |
+| xgboost | 0.000689 | 0.1648 | 1.0000 | -2.58 | 0.9488 | 1.0000 |
 
-| Strategy | Net return % | Sharpe (ann.) | Max drawdown % | Win rate % | Trades |
-|---|---:|---:|---:|---:|---:|
-| logistic_full | -12.87 | -8.02 | 12.87 | 22.00 | 50 |
-| logistic_baseline | -22.29 | -8.47 | 22.85 | 23.08 | 91 |
-| logistic_baseline_matched_gate | -9.75 | -5.86 | 9.80 | 19.44 | 36 |
-| xgboost_full | -8.30 | -7.35 | 8.56 | 15.38 | 39 |
-| xgboost_baseline | -30.48 | -13.09 | 30.67 | 17.31 | 156 |
-| xgboost_baseline_matched_gate | -6.92 | -6.32 | 6.93 | 17.14 | 35 |
-| buy_hold | 28.51 | 2.74 | 7.98 | 100.00 | 1 |
+| Strategy | Net return % | Gross same fills % | Cost drag pp | Sharpe (ann.) | Max drawdown % | Win rate % | Trades |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| logistic_full | -11.67 | 1.41 | 13.08 | -6.90 | 11.67 | 21.74 | 46 |
+| logistic_baseline | -21.66 | -0.40 | 21.27 | -7.78 | 22.60 | 31.25 | 80 |
+| logistic_baseline_matched_gate | -9.53 | 0.50 | 10.02 | -6.90 | 9.58 | 22.86 | 35 |
+| xgboost_full | -8.33 | 3.05 | 11.39 | -7.43 | 8.59 | 17.95 | 39 |
+| xgboost_baseline | -24.55 | 10.48 | 35.02 | -11.00 | 25.42 | 21.26 | 127 |
+| xgboost_baseline_matched_gate | -6.07 | 4.02 | 10.09 | -6.34 | 6.08 | 20.59 | 34 |
+| buy_hold | 28.51 | 28.90 | 0.39 | 2.74 | 7.98 | 100.00 | 1 |
 
 Training median weekly volatility: 4.77% (12 weeks).
 
 | Prior-week regime | OOS labels | A AUC | B AUC | A log-loss | B log-loss | Days | B net % | A matched net % | Buy & hold net % |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| high | 904 | 0.5336 | 0.5333 | 0.6914 | 0.6919 | 38 | -3.68 | -3.07 | 8.32 |
-| low | 1327 | 0.5131 | 0.5256 | 0.6934 | 0.6924 | 56 | -4.80 | -3.98 | 18.64 |
+| high | 904 | 0.5336 | 0.5333 | 0.6914 | 0.6919 | 38 | -3.52 | -2.40 | 8.32 |
+| low | 1327 | 0.5131 | 0.5256 | 0.6934 | 0.6924 | 56 | -4.99 | -3.76 | 18.64 |
 | unknown | 0 | — | — | — | — | 0 | — | — | — |
 
 ### Horizon 4h
@@ -116,25 +116,25 @@ OOS 2026-07-20T17:00:00+00:00 → 2026-10-21T16:00:00+00:00; 2,228 labels; 1,505
 
 | Model pair (B vs A) | Log-loss improvement/day | raw p | Holm p | Net daily return lift (bp) | raw p | Holm p |
 |---|---:|---:|---:|---:|---:|---:|
-| logistic | -0.008395 | 0.9184 | 1.0000 | 3.67 | 0.1738 | 1.0000 |
-| xgboost | -0.001015 | 0.6764 | 1.0000 | 1.75 | 0.2970 | 1.0000 |
+| logistic | -0.008395 | 0.9184 | 1.0000 | 2.82 | 0.2752 | 1.0000 |
+| xgboost | -0.001015 | 0.6764 | 1.0000 | -2.94 | 0.7878 | 1.0000 |
 
-| Strategy | Net return % | Sharpe (ann.) | Max drawdown % | Win rate % | Trades |
-|---|---:|---:|---:|---:|---:|
-| logistic_full | -8.61 | -6.12 | 8.61 | 25.64 | 39 |
-| logistic_baseline | -29.88 | -12.57 | 30.07 | 21.37 | 131 |
-| logistic_baseline_matched_gate | -11.71 | -8.61 | 11.71 | 19.15 | 47 |
-| xgboost_full | -6.57 | -6.38 | 6.64 | 17.86 | 28 |
-| xgboost_baseline | -32.95 | -11.41 | 33.43 | 14.79 | 142 |
-| xgboost_baseline_matched_gate | -8.12 | -5.56 | 9.65 | 20.51 | 39 |
-| buy_hold | 28.51 | 2.74 | 7.98 | 100.00 | 1 |
+| Strategy | Net return % | Gross same fills % | Cost drag pp | Sharpe (ann.) | Max drawdown % | Win rate % | Trades |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| logistic_full | -9.01 | -0.13 | 8.88 | -4.25 | 9.01 | 29.03 | 31 |
+| logistic_baseline | -19.82 | 6.64 | 26.46 | -5.87 | 20.90 | 31.58 | 95 |
+| logistic_baseline_matched_gate | -11.37 | 0.84 | 12.21 | -5.79 | 12.05 | 30.23 | 43 |
+| xgboost_full | -6.00 | 1.64 | 7.63 | -3.67 | 6.02 | 30.77 | 26 |
+| xgboost_baseline | -16.43 | 9.50 | 25.93 | -5.42 | 18.42 | 35.56 | 90 |
+| xgboost_baseline_matched_gate | -3.35 | 6.08 | 9.43 | -2.41 | 4.95 | 38.71 | 31 |
+| buy_hold | 28.51 | 28.90 | 0.39 | 2.74 | 7.98 | 100.00 | 1 |
 
 Training median weekly volatility: 4.77% (12 weeks).
 
 | Prior-week regime | OOS labels | A AUC | B AUC | A log-loss | B log-loss | Days | B net % | A matched net % | Buy & hold net % |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| high | 886 | 0.5480 | 0.5511 | 0.6887 | 0.6889 | 38 | -2.36 | -4.31 | 8.32 |
-| low | 1303 | 0.5119 | 0.5282 | 0.6945 | 0.6971 | 56 | -4.32 | -3.99 | 18.64 |
+| high | 886 | 0.5480 | 0.5511 | 0.6887 | 0.6889 | 38 | -1.72 | -2.08 | 8.32 |
+| low | 1303 | 0.5119 | 0.5282 | 0.6945 | 0.6971 | 56 | -4.36 | -1.30 | 18.64 |
 | unknown | 0 | — | — | — | — | 0 | — | — | — |
 
 ## ETH
@@ -181,25 +181,25 @@ OOS 2026-07-20T17:00:00+00:00 → 2026-10-21T16:00:00+00:00; 2,231 labels; 1,510
 
 | Model pair (B vs A) | Log-loss improvement/day | raw p | Holm p | Net daily return lift (bp) | raw p | Holm p |
 |---|---:|---:|---:|---:|---:|---:|
-| logistic | -0.000344 | 0.7292 | 1.0000 | -7.00 | 0.9708 | 1.0000 |
-| xgboost | -0.001241 | 0.8776 | 1.0000 | -5.44 | 0.9992 | 1.0000 |
+| logistic | -0.000344 | 0.7292 | 1.0000 | -5.00 | 0.8978 | 1.0000 |
+| xgboost | -0.001241 | 0.8776 | 1.0000 | -4.72 | 0.9992 | 1.0000 |
 
-| Strategy | Net return % | Sharpe (ann.) | Max drawdown % | Win rate % | Trades |
-|---|---:|---:|---:|---:|---:|
-| logistic_full | -11.77 | -8.38 | 11.77 | 11.76 | 34 |
-| logistic_baseline | -33.91 | -12.11 | 33.93 | 25.00 | 160 |
-| logistic_baseline_matched_gate | -5.75 | -5.08 | 5.75 | 29.41 | 17 |
-| xgboost_full | -6.43 | -6.33 | 6.43 | 11.11 | 18 |
-| xgboost_baseline | -41.60 | -12.28 | 42.80 | 19.77 | 177 |
-| xgboost_baseline_matched_gate | -1.50 | -4.47 | 1.58 | 12.50 | 8 |
-| buy_hold | 31.30 | 2.21 | 16.02 | 100.00 | 1 |
+| Strategy | Net return % | Gross same fills % | Cost drag pp | Sharpe (ann.) | Max drawdown % | Win rate % | Trades |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| logistic_full | -8.22 | 0.73 | 8.95 | -4.83 | 8.22 | 22.58 | 31 |
+| logistic_baseline | -23.58 | 12.23 | 35.81 | -6.37 | 24.01 | 35.16 | 128 |
+| logistic_baseline_matched_gate | -3.78 | 1.26 | 5.04 | -2.82 | 3.90 | 35.29 | 17 |
+| xgboost_full | -5.34 | -0.38 | 4.96 | -6.33 | 5.34 | 17.65 | 17 |
+| xgboost_baseline | -31.76 | 8.67 | 40.43 | -8.85 | 33.60 | 25.16 | 155 |
+| xgboost_baseline_matched_gate | -1.03 | 1.38 | 2.41 | -2.55 | 1.11 | 25.00 | 8 |
+| buy_hold | 31.30 | 31.70 | 0.39 | 2.21 | 16.02 | 100.00 | 1 |
 
 Training median weekly volatility: 6.65% (12 weeks).
 
 | Prior-week regime | OOS labels | A AUC | B AUC | A log-loss | B log-loss | Days | B net % | A matched net % | Buy & hold net % |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| high | 400 | 0.5536 | 0.5398 | 0.6885 | 0.6955 | 17 | -1.86 | -0.72 | 9.05 |
-| low | 1831 | 0.5262 | 0.5289 | 0.6925 | 0.6927 | 77 | -4.66 | -0.79 | 20.41 |
+| high | 400 | 0.5536 | 0.5398 | 0.6885 | 0.6955 | 17 | -1.09 | 0.06 | 9.05 |
+| low | 1831 | 0.5262 | 0.5289 | 0.6925 | 0.6927 | 77 | -4.29 | -1.08 | 20.41 |
 | unknown | 0 | — | — | — | — | 0 | — | — | — |
 
 ### Horizon 4h
@@ -238,25 +238,25 @@ OOS 2026-07-20T17:00:00+00:00 → 2026-10-21T16:00:00+00:00; 2,228 labels; 1,505
 
 | Model pair (B vs A) | Log-loss improvement/day | raw p | Holm p | Net daily return lift (bp) | raw p | Holm p |
 |---|---:|---:|---:|---:|---:|---:|
-| logistic | 0.003513 | 0.2162 | 1.0000 | -2.20 | 0.6784 | 1.0000 |
-| xgboost | -0.003493 | 0.9080 | 1.0000 | -0.62 | 0.6110 | 1.0000 |
+| logistic | 0.003513 | 0.2162 | 1.0000 | -4.11 | 0.7522 | 1.0000 |
+| xgboost | -0.003493 | 0.9080 | 1.0000 | -0.08 | 0.5332 | 1.0000 |
 
-| Strategy | Net return % | Sharpe (ann.) | Max drawdown % | Win rate % | Trades |
-|---|---:|---:|---:|---:|---:|
-| logistic_full | -5.59 | -2.53 | 5.87 | 20.00 | 30 |
-| logistic_baseline | -28.18 | -9.37 | 28.56 | 21.31 | 122 |
-| logistic_baseline_matched_gate | -3.54 | -5.12 | 3.57 | 0.00 | 9 |
-| xgboost_full | -4.92 | -4.74 | 5.29 | 16.67 | 18 |
-| xgboost_baseline | -20.82 | -4.84 | 28.33 | 22.69 | 119 |
-| xgboost_baseline_matched_gate | -4.36 | -5.15 | 4.36 | 11.11 | 9 |
-| buy_hold | 31.30 | 2.21 | 16.02 | 100.00 | 1 |
+| Strategy | Net return % | Gross same fills % | Cost drag pp | Sharpe (ann.) | Max drawdown % | Win rate % | Trades |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| logistic_full | -5.87 | 1.17 | 7.03 | -2.35 | 7.86 | 37.50 | 24 |
+| logistic_baseline | -12.53 | 10.55 | 23.08 | -3.45 | 15.39 | 44.87 | 78 |
+| logistic_baseline_matched_gate | -2.02 | 0.66 | 2.68 | -3.21 | 2.42 | 44.44 | 9 |
+| xgboost_full | -3.11 | 1.66 | 4.77 | -2.15 | 5.26 | 31.25 | 16 |
+| xgboost_baseline | -16.89 | 5.99 | 22.88 | -3.38 | 21.25 | 32.10 | 81 |
+| xgboost_baseline_matched_gate | -3.01 | -0.66 | 2.36 | -3.29 | 3.12 | 25.00 | 8 |
+| buy_hold | 31.30 | 31.70 | 0.39 | 2.21 | 16.02 | 100.00 | 1 |
 
 Training median weekly volatility: 6.65% (12 weeks).
 
 | Prior-week regime | OOS labels | A AUC | B AUC | A log-loss | B log-loss | Days | B net % | A matched net % | Buy & hold net % |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| high | 391 | 0.5358 | 0.5015 | 0.6879 | 0.7015 | 17 | -0.52 | -1.18 | 9.05 |
-| low | 1798 | 0.5502 | 0.5370 | 0.6877 | 0.6891 | 77 | -4.42 | -3.22 | 20.41 |
+| high | 391 | 0.5358 | 0.5015 | 0.6879 | 0.7015 | 17 | -0.34 | -1.66 | 9.05 |
+| low | 1798 | 0.5502 | 0.5370 | 0.6877 | 0.6891 | 77 | -2.78 | -1.37 | 20.41 |
 | unknown | 0 | — | — | — | — | 0 | — | — | — |
 
 ## Reproduce this frozen study
@@ -268,8 +268,8 @@ python run_real_validation.py --dataset StephanAkkerman/financial-tweets-crypto 
 ## Interpretation
 
 - **BTC, primary 1h XGBoost:** no joint statistical evidence of incremental predictive and economic alpha in this run.
-  AUC change 0.0025; net return lift vs matched-gate baseline -1.38 pp, vs buy & hold -36.81 pp.
+  AUC change 0.0025; net return lift vs matched-gate baseline -2.26 pp, vs buy & hold -36.84 pp.
 - **ETH, primary 1h XGBoost:** no joint statistical evidence of incremental predictive and economic alpha in this run.
-  AUC change 0.0005; net return lift vs matched-gate baseline -4.93 pp, vs buy & hold -37.73 pp.
+  AUC change 0.0005; net return lift vs matched-gate baseline -4.31 pp, vs buy & hold -36.64 pp.
 
 Data source licence and provider terms apply; no identifiable raw posts are redistributed. Forecasts are historical as-of predictions. Run a fresh frozen holdout before iterative tuning.

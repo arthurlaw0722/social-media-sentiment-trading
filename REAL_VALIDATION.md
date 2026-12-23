@@ -33,3 +33,17 @@ Tests are synthetic mechanics tests. They are not the actual empirical study.
 Use `--reuse-features` to explicitly rerun only model validation/reporting from both frozen local real-data Parquet files and matching manifests. It rejects inconsistent cohort IDs, model revision, source, timestamps and absent hourly prices. It never silently substitutes a previous cache for a requested new acquisition.
 
 The original [static study](VALIDATION_REPORT_STATIC.md) used the same archive; the new walk-forward design is retrospective. Freeze it before collecting new out-of-period data. An active-hour predictive improvement is not sufficient evidence of tradable alpha after costs. Conditional p-values use day-block resampling preserving zero-coverage days, with separate Holm correction.
+
+## Locked execution-friction upgrade
+
+The predeclared Q90 entry / Q75 exit policy and holding period change only execution, not forecasts or fit parameters. After entry, hold for at least the prediction horizon (4h for 4H; 1h for 1H); then close if calibrated probability is strictly below Q75, the social gate becomes inactive, or no valid prior signal exists. Pure price-only baseline does not use the social gate. Terminal liquidation is the only hold exception. All policies use the next observable close, 15 bps per side. Both quantiles are computed per model/fold on the same independent pre-OOS policy slice. Gross same-fill returns and cost drag are reported separately. The earlier [walk-forward report](VALIDATION_REPORT_WALK_FORWARD_V1.md) is preserved; the updated report is a retrospective structural comparison, not new independent evidence.
+
+For a **new independent evaluation**, first choose a fixed interval strictly after 2026-10-21 16:00 UTC, at least 14 days long, with at least 90 days of preceding feature context. Provide a new archived dataset revision with both BTC/ETH posts through the requested end. Example syntax (replace the revision and dates with verified coverage):
+
+```bash
+python run_real_validation.py --fresh-holdout \
+  --dataset <timestamped-dataset> --revision <40-character-commit-sha> \
+  --holdout-start <UTC-start> --end <UTC-end> --output-dir data/fresh-study
+```
+
+The runner reserves `FRESH_HOLDOUT_LOCK.json` before acquisition (configuration, code hashes, dataset and pinned classifier revision), rejects previously viewed dates and changed locks, runs the existing expanding refits and leaves the lock completed once results are written. It refuses rerunning a completed/partially written evaluation in that directory. A failed acquisition may be retried only under the identical lock. A separate folder prevents overwriting prior research; a lock is not a guarantee against deliberate external re-testing. Do not choose a new window or parameters based on its result. The existing timestamped archive ends on 21 October 2026; no fresh empirical result is claimed here.

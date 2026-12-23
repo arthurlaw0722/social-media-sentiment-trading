@@ -7,6 +7,8 @@ No synthetic fallback or model selection on the held-out period.
 from __future__ import annotations
 
 import argparse
+import hashlib
+import re
 import json
 import logging
 import math
@@ -150,10 +152,11 @@ def fetch_real_dataset(dataset=DEFAULT_DATASET, revision=None, months=6, end=Non
     else:
         stream=load_dataset(dataset,config,split="train",streaming=True,revision=sha)
     raw, scan = extract_posts(stream,pd.Timestamp.now(tz="UTC").floor("h"))
+    archive_latest=max(x.available_at.max() for x in raw.values())
     posts,start,end = select_window(raw,months,end)
     LOG.info("Observed window %s – %s; BTC %s posts; ETH %s posts",start,end,len(posts["BTC"]),len(posts["ETH"]))
     return posts,start,end,{"kind":"huggingface","dataset":dataset,"revision":sha,"config":config,
-                             "requested_months":months,**scan}
+                             "requested_months":months,"archive_latest_available":quant.iso(archive_latest),**scan}
 
 
 def coverage(posts, cleaned, frame, start,end, stats):
@@ -360,15 +363,18 @@ def fmt(x,n=4):
 
 def render_report(outputs,source):
     walk=all(o.get("validation_method")=="expanding_walk_forward" for o in outputs.values())
+    fresh=all("fresh_holdout" in o for o in outputs.values())
     lines=["# BTC & ETH | "+("Expanding walk-forward sentiment validation" if walk else "Real historical sentiment validation"),"",
            f"**Archive:** [{source['dataset']}](https://huggingface.co/datasets/{source['dataset']}) · revision `{source['revision']}`.",
            "Real archived posts and Binance spot 1h BTC/USDT and ETH/USDT prices. No synthetic fallback.","",
            "## Research contract","",
            ("First 90 calendar days for training; expanding refit every 14 days. Within each fold, chronological 70/15/15 fit/calibration/policy partitions with label purges at each boundary. Model A uses market data only; Model B adds sentiment, post age, 4-hour half-life decay toward zero, and trailing 3h clean post count. XGBoost is primary; logistic is a robustness check. **This archive was inspected in the earlier static study; these are retrospective walk-forward results, not a fresh untouched experiment.** Freeze this design and test on later independent data." if walk else "Per horizon: chronological 70% training (purged fit and trailing calibration) / 30% OOS. Model A uses market data only; B adds four sentiment features. XGBoost is primary. CryptoBERT weights are frozen."),"",
-           ("Each model uses its own 90th-percentile probability computed on the independent trailing policy slice of that fold, strictly before OOS; enter above that threshold and, for B and matched-gate A, require ≥3 clean posts in the latest three hourly buckets. No guaranteed trades and no retrospective threshold fitting. Carry positions between folds, execute next observed hourly close, 15 bps per side, liquidate only at the overall end. Active = ≥3 posts/3h; silent/low = fewer (not necessarily zero). Age is in completed hourly buckets; an observed bucket resets age to zero. Before any observation, decay is neutral and age missing." if walk else "Probabilities are compared on common OOS timestamps. Strategy executes at the next hour with 15 bps per side."),"",
+           ("Each model uses its own 90th-percentile entry and 75th-percentile exit probability computed on the independent trailing policy slice of that fold, strictly before OOS; enter above that threshold and, for B and matched-gate A, require ≥3 clean posts in the latest three hourly buckets. After entry, hold at least the forecast horizon (4h for 4H, 1h for 1H); then exit only below the fold policy Q75 or if social activity is silent (pure A has no social gate). Terminal liquidation is the sole minimum-hold exception. Carry positions between folds, execute next observed hourly close, 15 bps per side. Active = ≥3 posts/3h; silent/low = fewer (not necessarily zero). Age is in completed hourly buckets; an observed bucket resets age to zero. Before any observation, decay is neutral and age missing." if walk else "Probabilities are compared on common OOS timestamps. Strategy executes at the next hour with 15 bps per side."),"",
            "One-sided paired circular-block bootstrap (7 UTC days, 4,999 draws, centred under H0) tests positive improvement in daily log-loss and net daily return separately. Holm correction across the eight asset × horizon × model comparisons per outcome. A retrospective study is not proof of persistent alpha. A non-significant result does not establish that no edge exists. Conditional paired log-loss uses count-weighted calendar-day block resampling retaining empty days, with a separate Holm family of 16 stratum/model/horizon/asset comparisons; fewer than 28 observed days or 30 labels is untestable. Conditional AUC and IC remain descriptive.","",
            "Volatility regimes are assigned from the **previous** completed UTC week; threshold is the median completed training-week realized volatility, not a full-sample cutoff. No trades are changed by regime grouping. Regime returns compound only days in that group; they are descriptive counterfactual subsets, not separate deployable strategies.","",
            "The archive samples selected social accounts; hours without observed posts are not evidence of market-wide silence. Publication/collection/edit availability proxies and contemporaneous influence metadata are imperfect. Results reflect this archive and selected period only. Missing stats are shown as —.",""]
+    if fresh:
+        lines=[line.replace("**This archive was inspected in the earlier static study; these are retrospective walk-forward results, not a fresh untouched experiment.** Freeze this design and test on later independent data.","**The fresh OOS interval was predeclared and locked beyond the previously inspected archive.** Earlier rows serve as training only.") for line in lines]
     for asset,o in outputs.items():
         v=o["validation"]["dataset"]
         lines += [f"## {asset}","",f"- Shared UTC market interval: {v['market_start']} to {v['market_end']} (exclusive opens).",
@@ -404,11 +410,11 @@ def render_report(outputs,source):
             for method,e in extra["paired_tests"].items():
                 p=e["predictive_log_loss_improvement"]; r=e["economic_net_daily_return_improvement"]
                 lines.append(f"| {method} | {fmt(p['mean_improvement'],6)} | {fmt(p['p_value'])} | {fmt(p['holm_p_value'])} | {fmt(r['mean_improvement']*1e4 if r['mean_improvement'] is not None else None,2)} | {fmt(r['p_value'])} | {fmt(r['holm_p_value'])} |")
-            lines += ["","| Strategy | Net return % | Sharpe (ann.) | Max drawdown % | Win rate % | Trades |",
-                      "|---|---:|---:|---:|---:|---:|"]
+            lines += ["","| Strategy | Net return % | Gross same fills % | Cost drag pp | Sharpe (ann.) | Max drawdown % | Win rate % | Trades |",
+                      "|---|---:|---:|---:|---:|---:|---:|---:|"]
             for name,b in report["backtest"].items():
                 m=b["metrics"]
-                lines.append(f"| {name} | {fmt(m['total_return_pct'],2)} | {fmt(m['annualized_sharpe'],2)} | {fmt(m['max_drawdown_pct'],2)} | {fmt(m['win_rate_pct'],2)} | {m['total_trades']} |")
+                lines.append(f"| {name} | {fmt(m['total_return_pct'],2)} | {fmt(m.get('same_fills_gross_return_pct'),2)} | {fmt(m.get('cost_drag_pct_points'),2)} | {fmt(m['annualized_sharpe'],2)} | {fmt(m['max_drawdown_pct'],2)} | {fmt(m['win_rate_pct'],2)} | {m['total_trades']} |")
             r=extra["regime_breakdown"]
             lines += ["",f"Training median weekly volatility: {r['training_median_weekly_volatility']:.2%} ({r['training_week_count']} weeks).","",
                       "| Prior-week regime | OOS labels | A AUC | B AUC | A log-loss | B log-loss | Days | B net % | A matched net % | Buy & hold net % |",
@@ -419,11 +425,14 @@ def render_report(outputs,source):
                 lines.append(f"| {label} | {g['n_oos_predictions']} | {fmt(a.get('roc_auc'))} | {fmt(b.get('roc_auc'))} | {fmt(a.get('log_loss'))} | {fmt(b.get('log_loss'))} | {t['xgboost_full']['days']} | {fmt(t['xgboost_full']['compounded_return_pct'],2)} | {fmt(t['xgboost_baseline_matched_gate']['compounded_return_pct'],2)} | {fmt(t['buy_hold']['compounded_return_pct'],2)} |")
             lines += [""]
     first=next(iter(outputs.values()))
+    if first.get("fresh_holdout"):
+        lines += ["","**Fresh holdout:** "+first["fresh_holdout"]["start"]+" to "+first["fresh_holdout"]["end"]+". Locked protocol; earlier archive used only as available training history.",""]
     exact_end=first["validation"]["dataset"]["market_end"]
     model_revision=first["source_manifest"]["classifier"]["revision"]
+    replay_flag=(f" --fresh-holdout --holdout-start {first['fresh_holdout']['start']} --output-dir data/fresh-reproduction" if fresh else "")
     lines += ["## Reproduce this frozen study","", 
               "```bash",
-              f"python run_real_validation.py --dataset {source['dataset']} --revision {source['revision']} --months {source.get('requested_months',6)} --end {exact_end} --model-revision {model_revision}",
+              f"python run_real_validation.py --dataset {source['dataset']} --revision {source['revision']} --months {source.get('requested_months',6)} --end {exact_end} --model-revision {model_revision}{replay_flag}",
               "```","", "## Interpretation",""]
     for asset,o in outputs.items():
         r=o["horizons"]["1h"]; e=o["validation"]["horizons"]["1h"]["paired_tests"]["xgboost"]
@@ -457,6 +466,60 @@ def obtain_features(asset, raw, start, end, source, predictor, model_info, batch
     return frame,manifest,stats
 
 
+PINNED_CLASSIFIER="9e37c910fe87727cb842a9ac55c6388256fe0f15"
+
+
+def fresh_plan(args,root):
+    """Reserve a frozen protocol before fetching or scoring new outcomes."""
+    if not args.fresh_holdout:
+        if args.holdout_start: raise ValueError("--holdout-start requires --fresh-holdout")
+        return None
+    if not args.holdout_start or not args.end or not args.revision:
+        raise ValueError("Fresh holdout requires explicit --holdout-start, --end, and pinned --revision")
+    if not re.fullmatch(r"[0-9a-f]{40}",args.revision): raise ValueError("Fresh holdout needs a pinned 40-character dataset commit SHA")
+    start,end=nlp.utc(args.holdout_start),nlp.utc(args.end)
+    if start<=quant.FROZEN_ARCHIVE_END or start!=start.floor("h") or end!=end.floor("h") or end-start<pd.Timedelta(days=14):
+        raise ValueError("Fresh holdout must begin strictly after 2026-10-21T16:00Z and span at least 14 days")
+    if end>pd.Timestamp.now(tz="UTC").floor("h"):
+        raise ValueError("Fresh holdout end must be in the past")
+    if args.model_revision not in (None,PINNED_CLASSIFIER):
+        raise ValueError("Fresh holdout uses the fixed archived CryptoBERT revision")
+    args.model_revision=PINNED_CLASSIFIER
+    if root.resolve()==Path("data").resolve():
+        raise ValueError("Use a separate --output-dir for fresh holdout; do not overwrite inspected results")
+    root.mkdir(parents=True,exist_ok=True)
+    lock=root/"FRESH_HOLDOUT_LOCK.json"
+    plan={"status":"reserved","protocol":"locked_expanding_walk_forward_v1","dataset":args.dataset,"revision":args.revision,
+          "config":args.config,"months":args.months,"model_revision":args.model_revision,"start":quant.iso(start),"end":quant.iso(end),
+          "device":getattr(args,"device","auto"),"batch_size":getattr(args,"batch_size",32),"threads":getattr(args,"threads",4),
+          "code_sha256":{f:hashlib.sha256(Path(__file__).with_name(f).read_bytes()).hexdigest()
+                         for f in ("backtest_engine.py","nlp_pipeline.py","run_real_validation.py")},
+          "initial_training_days":90,"refit_days":14,"entry_quantile":.9,"exit_quantile":.75,
+          "min_hold_by_horizon":{"1h":1,"4h":4},"active_min_posts":3,"cost_per_side":.0015,
+          "feature_contract":"fixed_causal_decay_4h"}
+    if lock.exists():
+        old=json.loads(lock.read_text())
+        if old!=plan: raise ValueError("Fresh-holdout lock already exists or parameters/code changed; refuse re-tuning")
+    else:
+        with lock.open("x") as f: json.dump(plan,f,indent=2)
+    if any((root/f"pulse_real_{a}.json").exists() for a in ASSETS):
+        raise ValueError("Fresh holdout already evaluated (or partially written); do not re-use as fresh")
+    return plan
+
+
+def validate_fresh_coverage(posts,start,end,source,plan):
+    cutoff=nlp.utc(plan["start"]); requested_end=nlp.utc(plan["end"])
+    if start+pd.Timedelta(days=90)>cutoff:
+        raise ValueError("Fresh cohort lacks 90 days of pre-holdout data")
+    if nlp.utc(source["archive_latest_available"])<requested_end-nlp.HOUR:
+        raise ValueError("Archive does not extend to the locked fresh holdout end; obtain a new timestamped dataset")
+    for asset,data in posts.items():
+        new=data.loc[data.available_at.ge(cutoff)&data.available_at.lt(requested_end)]
+        if new.empty or new.available_at.max()<requested_end-pd.Timedelta(days=14):
+            raise ValueError(f"{asset}: no suitable fresh post coverage")
+    return requested_end
+
+
 def main(argv=None):
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--dataset",default=DEFAULT_DATASET)
@@ -470,12 +533,16 @@ def main(argv=None):
     p.add_argument("--threads",type=int,default=4,help="CPU Torch intra-op threads")
     p.add_argument("--output-dir",type=Path,default=Path("data"))
     p.add_argument("--report",type=Path,default=Path("VALIDATION_REPORT.md"))
+    p.add_argument("--fresh-holdout",action="store_true",help="Lock protocol and evaluate only a new date window once")
+    p.add_argument("--holdout-start",help="Explicit UTC OOS start after prior archive; requires --fresh-holdout")
     p.add_argument("--reuse-features",action="store_true",help="Explicitly reuse both frozen real feature Parquets; rerun only validation/report")
     args=p.parse_args(argv)
     if args.batch_size<1 or args.threads<1:
         p.error("batch-size and threads must be positive")
     logging.basicConfig(level=logging.INFO,format="%(asctime)s %(levelname)s %(message)s")
     root=args.output_dir; root.mkdir(parents=True,exist_ok=True)
+    plan=fresh_plan(args,root)
+    holdout_start=plan["start"] if plan else None
     outputs={}
     if args.reuse_features:
         source=None
@@ -498,19 +565,23 @@ def main(argv=None):
             if cohort is not None and current!=cohort:
                 raise ValueError("Cached BTC/ETH cohorts do not match")
             cohort,source=current,meta
-            outputs[asset]=assess(frame,quant.run(path,asset,mode="walk_forward"),manifest["filter"])
+            if plan and (frame.index[-1]!=nlp.utc(plan["end"]) or frame.index[0]+pd.Timedelta(days=90)>nlp.utc(plan["start"])
+                         or not frame.loc[frame.index>=nlp.utc(plan["start"]),"post_volume"].gt(0).any()):
+                raise ValueError("Cached data does not cover the locked fresh window")
+            outputs[asset]=assess(frame,quant.run(path,asset,mode="walk_forward",holdout_start=holdout_start),manifest["filter"])
             LOG.info("%s: reused frozen features and reran OOS validation",asset)
     else:
         import torch
         torch.set_num_threads(args.threads)
         posts,start,end,source=fetch_real_dataset(args.dataset,args.revision,args.months,args.end,args.config)
+        if plan: end=validate_fresh_coverage(posts,start,end,source,plan)
         predictor,model_info=nlp.load_sentiment_predictor("BTC",args.device,args.model_revision)
         for asset in ASSETS:
             frame,manifest,stats=obtain_features(asset,posts[asset],start,end,source,predictor,model_info,args.batch_size)
             path=root/f"processed_features_{asset}.parquet"
             tmp=path.with_suffix(".parquet.tmp"); frame.to_parquet(tmp,index=False); os.replace(tmp,path)
             quant.write_json(manifest,path.with_suffix(".json"))
-            output=quant.run(path,asset,mode="walk_forward")
+            output=quant.run(path,asset,mode="walk_forward",holdout_start=holdout_start)
             outputs[asset]=assess(frame.set_index("timestamp"),output,stats)
             LOG.info("%s: strict 1h and 4h OOS evaluation complete",asset)
     # Correct the pre-declared family across both assets and horizons separately for each outcome.
@@ -526,8 +597,10 @@ def main(argv=None):
         # Both names are byte-equivalent; canonical name is expected by FastAPI.
         quant.write_json(output,root/f"pulse_real_{asset}.json")
         quant.write_json(output,root/f"pulse_output_{asset}.json")
+    if plan and args.report==Path("VALIDATION_REPORT.md"): args.report=root/"VALIDATION_REPORT.md"
     args.report.parent.mkdir(parents=True,exist_ok=True)
     tmp=args.report.with_suffix(".md.tmp"); tmp.write_text(render_report(outputs,source),encoding="utf-8"); os.replace(tmp,args.report)
+    if plan: quant.write_json({**plan,"status":"completed","report":args.report.name},root/"FRESH_HOLDOUT_LOCK.json")
     LOG.info("Complete: %s and %s/pulse_real_{BTC,ETH}.json",args.report,root)
     return 0
 
