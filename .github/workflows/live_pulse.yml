@@ -1,0 +1,41 @@
+name: Market Pulse private live ingestion
+on:
+  schedule:
+    - cron: '7,22,37,52 * * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: private-live-pulse
+  cancel-in-progress: false
+jobs:
+  ingest:
+    # Personal-use provider terms: no commits, public artifacts or Pages upload.
+    # Use a trusted dedicated self-hosted runner with a persistent private directory.
+    if: ${{ vars.LIVE_PULSE_ENABLED == 'true' }}
+    runs-on: [self-hosted, pulse-live]
+    timeout-minutes: 14
+    env:
+      CRYPTOPANIC_API_KEY: ${{ secrets.CRYPTOPANIC_API_KEY }}
+      FINNHUB_API_KEY: ${{ secrets.FINNHUB_API_KEY }}
+      CRYPTOPANIC_MONTHLY_BUDGET: ${{ vars.CRYPTOPANIC_MONTHLY_BUDGET || '100' }}
+      PULSE_LIVE_STATE_DIR: ${{ vars.PULSE_LIVE_STATE_DIR }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check private durable storage
+        shell: bash
+        run: |
+          test -n "$PULSE_LIVE_STATE_DIR"
+          case "$PULSE_LIVE_STATE_DIR" in /*) ;; *) exit 1;; esac
+          python3 -c 'import os,pathlib; p=pathlib.Path(os.environ["PULSE_LIVE_STATE_DIR"]).resolve(); w=pathlib.Path(os.environ["GITHUB_WORKSPACE"]).resolve(); assert p!=w and w not in p.parents, "state must be outside the repository checkout"'
+          mkdir -p "$PULSE_LIVE_STATE_DIR"
+          test -w "$PULSE_LIVE_STATE_DIR"
+      - name: Install pinned runtime outside checkout
+        shell: bash
+        run: |
+          python3 -m venv "$PULSE_LIVE_STATE_DIR/.venv"
+          "$PULSE_LIVE_STATE_DIR/.venv/bin/python" -m pip install -r requirements-live.txt
+      - name: Run one private refresh
+        shell: bash
+        run: |
+          "$PULSE_LIVE_STATE_DIR/.venv/bin/python" live_ingestion.py --assets all --output-dir "$PULSE_LIVE_STATE_DIR" --device cpu

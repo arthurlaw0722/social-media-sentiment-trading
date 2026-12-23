@@ -9,9 +9,9 @@ const signed=(x:number|null,places=1)=>x===null?'Not observed':(x>0?'+':'')+x.to
 const clock=new Intl.DateTimeFormat('en-GB',{timeZone:'UTC',day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit',hourCycle:'h23'})
 const directs=(x:number|null)=>x===null||x===0?'flat':x>0?'up':'down'
 
-export function SignalForecast({forecast,horizon,window,target,regularQuote,spamEnabled,onHorizon,empirical=false,unavailable=false,entryThreshold,exitThreshold}:{
+export function SignalForecast({forecast,horizon,window,target,regularQuote,spamEnabled,onHorizon,empirical=false,unavailable=false,unavailableReason,entryThreshold,exitThreshold}:{
   forecast:Pick<PriceForecast,"upsideProbability"|"downsideProbability"|"bias"|"sentiment"|"momentum"|"volume"|"volumeMultiplier">,horizon:ForecastHorizon,window:Timeframe,target:number,regularQuote:boolean,spamEnabled:boolean,
-  onHorizon:(value:ForecastHorizon)=>void,empirical?:boolean,unavailable?:boolean,entryThreshold?:number,exitThreshold?:number,
+  onHorizon:(value:ForecastHorizon)=>void,empirical?:boolean,unavailable?:boolean,unavailableReason?:string,entryThreshold?:number,exitThreshold?:number,
 }) {
  const {upsideProbability,downsideProbability,bias,sentiment,momentum,volume,volumeMultiplier}=forecast
  const upside=unavailable?"—":percent(upsideProbability),downside=unavailable?"—":percent(downsideProbability)
@@ -45,7 +45,7 @@ export function SignalForecast({forecast,horizon,window,target,regularQuote,spam
    </span>
   </div>
   <div className="signal-meta">
-   <span>{unavailable?"Archive not loaded":empirical?"Calibrated XGBoost · frozen archive":`Uncalibrated simulation · ${window} inputs${!spamEnabled?" · spam filter off":""}`}</span>
+   <span>{unavailable?(unavailableReason??"Archive not loaded"):empirical?"Calibrated XGBoost · frozen archive":`Uncalibrated simulation · ${window} inputs${!spamEnabled?" · spam filter off":""}`}</span>
    {empirical&&entryThreshold!=null&&exitThreshold!=null&&<span>Q90 {percent(entryThreshold)} / Q75 {percent(exitThreshold)}</span>}
    {!unavailable&&<time dateTime={new Date(target).toISOString()}>Target {clock.format(target)} UTC</time>}
    {!regularQuote&&<span className="signal-session-note">Outside regular session</span>}

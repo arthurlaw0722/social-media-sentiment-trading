@@ -1,0 +1,675 @@
+{
+  "$defs": {
+    "FearGreed": {
+      "additionalProperties": false,
+      "properties": {
+        "value": {
+          "maximum": 100,
+          "minimum": 0,
+          "title": "Value",
+          "type": "integer"
+        },
+        "classification": {
+          "title": "Classification",
+          "type": "string"
+        },
+        "as_of": {
+          "format": "date-time",
+          "title": "As Of",
+          "type": "string"
+        },
+        "source": {
+          "const": "Alternative.me",
+          "title": "Source",
+          "type": "string"
+        },
+        "scope": {
+          "title": "Scope",
+          "type": "string"
+        },
+        "url": {
+          "const": "https://alternative.me/crypto/fear-and-greed-index/",
+          "title": "Url",
+          "type": "string"
+        }
+      },
+      "required": [
+        "value",
+        "classification",
+        "as_of",
+        "source",
+        "scope",
+        "url"
+      ],
+      "title": "FearGreed",
+      "type": "object"
+    },
+    "Features": {
+      "additionalProperties": false,
+      "properties": {
+        "sentiment_index": {
+          "anyOf": [
+            {
+              "maximum": 100,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Sentiment Index"
+        },
+        "sentiment_momentum": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Sentiment Momentum"
+        },
+        "volume_zscore": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Volume Zscore"
+        },
+        "covered_hours_7d": {
+          "maximum": 168,
+          "minimum": 0,
+          "title": "Covered Hours 7D",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "sentiment_index",
+        "sentiment_momentum",
+        "volume_zscore",
+        "covered_hours_7d"
+      ],
+      "title": "Features",
+      "type": "object"
+    },
+    "Headline": {
+      "additionalProperties": false,
+      "properties": {
+        "provider": {
+          "enum": [
+            "cryptopanic",
+            "finnhub"
+          ],
+          "title": "Provider",
+          "type": "string"
+        },
+        "source": {
+          "title": "Source",
+          "type": "string"
+        },
+        "title": {
+          "title": "Title",
+          "type": "string"
+        },
+        "url": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Url"
+        },
+        "published_at": {
+          "format": "date-time",
+          "title": "Published At",
+          "type": "string"
+        },
+        "seen_at": {
+          "format": "date-time",
+          "title": "Seen At",
+          "type": "string"
+        },
+        "positive_votes": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Positive Votes"
+        },
+        "negative_votes": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Negative Votes"
+        },
+        "sentiment_index": {
+          "maximum": 100,
+          "minimum": 0,
+          "title": "Sentiment Index",
+          "type": "number"
+        },
+        "catalyst": {
+          "title": "Catalyst",
+          "type": "string"
+        },
+        "signal_eligible": {
+          "title": "Signal Eligible",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "provider",
+        "source",
+        "title",
+        "url",
+        "published_at",
+        "seen_at",
+        "positive_votes",
+        "negative_votes",
+        "sentiment_index",
+        "catalyst",
+        "signal_eligible"
+      ],
+      "title": "Headline",
+      "type": "object"
+    },
+    "Quote": {
+      "additionalProperties": false,
+      "properties": {
+        "price": {
+          "exclusiveMinimum": 0,
+          "title": "Price",
+          "type": "number"
+        },
+        "observed_at": {
+          "format": "date-time",
+          "title": "Observed At",
+          "type": "string"
+        },
+        "source": {
+          "title": "Source",
+          "type": "string"
+        },
+        "unit": {
+          "enum": [
+            "USDT",
+            "USD"
+          ],
+          "title": "Unit",
+          "type": "string"
+        }
+      },
+      "required": [
+        "price",
+        "observed_at",
+        "source",
+        "unit"
+      ],
+      "title": "Quote",
+      "type": "object"
+    },
+    "Row": {
+      "additionalProperties": false,
+      "properties": {
+        "time": {
+          "title": "Time",
+          "type": "integer"
+        },
+        "price": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Price"
+        },
+        "priceTime": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Pricetime"
+        },
+        "posts": {
+          "minimum": 0,
+          "title": "Posts",
+          "type": "integer"
+        },
+        "seen": {
+          "title": "Seen",
+          "type": "null"
+        },
+        "excluded": {
+          "title": "Excluded",
+          "type": "null"
+        },
+        "flagged": {
+          "title": "Flagged",
+          "type": "null"
+        },
+        "scoreSum": {
+          "title": "Scoresum",
+          "type": "null"
+        },
+        "sentiment": {
+          "anyOf": [
+            {
+              "maximum": 100,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Sentiment"
+        },
+        "momentum": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Momentum"
+        },
+        "hourSentiment": {
+          "anyOf": [
+            {
+              "maximum": 100,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Hoursentiment"
+        },
+        "hourVolume": {
+          "minimum": 0,
+          "title": "Hourvolume",
+          "type": "integer"
+        },
+        "z": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Z"
+        },
+        "coverage_observed": {
+          "title": "Coverage Observed",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "time",
+        "price",
+        "priceTime",
+        "posts",
+        "seen",
+        "excluded",
+        "flagged",
+        "scoreSum",
+        "sentiment",
+        "momentum",
+        "hourSentiment",
+        "hourVolume",
+        "z",
+        "coverage_observed"
+      ],
+      "title": "Row",
+      "type": "object"
+    },
+    "SessionBand": {
+      "additionalProperties": false,
+      "properties": {
+        "start": {
+          "title": "Start",
+          "type": "integer"
+        },
+        "end": {
+          "title": "End",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "start",
+        "end"
+      ],
+      "title": "SessionBand",
+      "type": "object"
+    },
+    "SourceStatus": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "status": {
+          "title": "Status",
+          "type": "string"
+        },
+        "last_attempt": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Last Attempt"
+        },
+        "last_success": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Last Success"
+        },
+        "retry_at": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Retry At"
+        },
+        "partial": {
+          "title": "Partial",
+          "type": "integer"
+        },
+        "cadence_seconds": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Cadence Seconds"
+        },
+        "latency": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Latency"
+        }
+      },
+      "required": [
+        "name",
+        "status",
+        "last_attempt",
+        "last_success",
+        "retry_at",
+        "partial"
+      ],
+      "title": "SourceStatus",
+      "type": "object"
+    },
+    "Sources": {
+      "additionalProperties": false,
+      "properties": {
+        "news": {
+          "$ref": "#/$defs/SourceStatus"
+        },
+        "market": {
+          "$ref": "#/$defs/SourceStatus"
+        },
+        "fear_greed": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SourceStatus"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "news",
+        "market",
+        "fear_greed"
+      ],
+      "title": "Sources",
+      "type": "object"
+    },
+    "Stats": {
+      "additionalProperties": false,
+      "properties": {
+        "clean_posts": {
+          "minimum": 0,
+          "title": "Clean Posts",
+          "type": "integer"
+        },
+        "signal_posts": {
+          "minimum": 0,
+          "title": "Signal Posts",
+          "type": "integer"
+        },
+        "raw_seen": {
+          "minimum": 0,
+          "title": "Raw Seen",
+          "type": "integer"
+        },
+        "filtered_or_duplicate": {
+          "minimum": 0,
+          "title": "Filtered Or Duplicate",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "clean_posts",
+        "signal_posts",
+        "raw_seen",
+        "filtered_or_duplicate"
+      ],
+      "title": "Stats",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "const": "pulse.live.v2",
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "asset": {
+      "enum": [
+        "BTC",
+        "ETH",
+        "SOL",
+        "BNB",
+        "XRP",
+        "NVDA",
+        "TSLA",
+        "AAPL",
+        "MSFT",
+        "AMD"
+      ],
+      "title": "Asset",
+      "type": "string"
+    },
+    "market_regime": {
+      "enum": [
+        "CRYPTO",
+        "US_EQUITIES"
+      ],
+      "title": "Market Regime",
+      "type": "string"
+    },
+    "forecast_status": {
+      "enum": [
+        "live_streaming",
+        "live_degraded",
+        "live_stale"
+      ],
+      "title": "Forecast Status",
+      "type": "string"
+    },
+    "generated_at": {
+      "format": "date-time",
+      "title": "Generated At",
+      "type": "string"
+    },
+    "data_end": {
+      "format": "date-time",
+      "title": "Data End",
+      "type": "string"
+    },
+    "price_forecast": {
+      "title": "Price Forecast",
+      "type": "null"
+    },
+    "forecast_note": {
+      "title": "Forecast Note",
+      "type": "string"
+    },
+    "market_quote": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Quote"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "sources": {
+      "$ref": "#/$defs/Sources"
+    },
+    "fear_greed": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/FearGreed"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "features": {
+      "$ref": "#/$defs/Features"
+    },
+    "rows": {
+      "items": {
+        "$ref": "#/$defs/Row"
+      },
+      "maxItems": 168,
+      "minItems": 168,
+      "title": "Rows",
+      "type": "array"
+    },
+    "non_regular_bands": {
+      "items": {
+        "$ref": "#/$defs/SessionBand"
+      },
+      "title": "Non Regular Bands",
+      "type": "array"
+    },
+    "market_session": {
+      "anyOf": [
+        {
+          "enum": [
+            "REGULAR HOURS",
+            "AFTER-HOURS"
+          ],
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Market Session"
+    },
+    "headlines": {
+      "items": {
+        "$ref": "#/$defs/Headline"
+      },
+      "maxItems": 100,
+      "title": "Headlines",
+      "type": "array"
+    },
+    "stats": {
+      "$ref": "#/$defs/Stats"
+    }
+  },
+  "required": [
+    "schema_version",
+    "asset",
+    "market_regime",
+    "forecast_status",
+    "generated_at",
+    "data_end",
+    "price_forecast",
+    "forecast_note",
+    "market_quote",
+    "sources",
+    "fear_greed",
+    "features",
+    "rows",
+    "non_regular_bands",
+    "market_session",
+    "headlines",
+    "stats"
+  ],
+  "title": "LiveSnapshot",
+  "type": "object"
+}

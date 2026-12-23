@@ -234,3 +234,9 @@ data/pulse_real_*.json
 data/universe_run_status.json
 data/.universe-*/
 data/UNIVERSE_VALIDATION_REPORT.md
+
+# Private live data, raw headlines, source state and locks
+data/pulse_live_*.json
+data/live_state.sqlite3*
+data/live_fear_greed.json
+data/.live.lock

@@ -13,6 +13,7 @@ import {ResearchDialog} from './components/ResearchDialog.tsx'
 import {SignalForecast} from './components/SignalForecast.tsx'
 import {computePriceForecast,forecastBias,FORECAST_HOURS,type ForecastHorizon} from '../utils/quantMetrics.ts'
 import {loadPulse,isRealAsset,type EmpiricalStudy} from './services/pulseService.ts'
+import {loadLivePulse,liveWindow,type LiveSnapshot,type LiveHeadline} from './services/livePulse.ts'
 import type {ResearchFrame,ResearchView} from './api/pulseClient.ts'
 import './style.css'
 
@@ -58,14 +59,15 @@ function ChartTip({row,minutes,event,indexed=false}:{row:ResearchFrame,minutes:n
  <div><span>Sentiment</span><strong>{row.sentiment===null?'No posts':row.sentiment.toFixed(1)+' / 100'}</strong></div>
  <div><span>Posts / {minutes}m</span><strong>{num.format(row.posts)}</strong></div></div>
 }
-type DisplayView=Omit<ResearchView,"end"|"feed_available"|"per_hour_spam_stats_available"|"spam_filter_applied"|"spam_filter_toggle_available"> & {end:ResearchFrame}
-function Timeline({asset,range,data,visible,selected,eventFrame,onClear,indexed=false,empirical=false}:{
+type DisplayView=Omit<ResearchView,"end"|"feed_available"|"per_hour_spam_stats_available"|"spam_filter_applied"|"spam_filter_toggle_available"|"themes"> & {end:ResearchFrame;themes:{tag:string;count:number}[]}
+function Timeline({asset,range,data,visible,selected,eventFrame,onClear,indexed=false,empirical=false,liveQuote}:{
  asset:Asset,range:Timeframe,data:DisplayView,visible:Set<string>,selected:Event|null,
- eventFrame:Frame|undefined,onClear:()=>void,indexed?:boolean,empirical?:boolean
+ eventFrame:Frame|undefined,onClear:()=>void,indexed?:boolean,empirical?:boolean,liveQuote?:LiveSnapshot["market_quote"]
 }) {
  const {quotes,start,end,events,rows}=data
  const bands=useMemo(()=>data.non_regular_bands??nonRegularBands(asset.market,start,end.time),[data.non_regular_bands,asset.market,start,end.time])
  const close=quotes.at(-1)?.price, first=quotes[0]?.price
+ const displayPrice=liveQuote?.price??close
  const move=first!=null&&close!=null&&quotes.length>1?100*(close/first-1):null
  const positives=quotes.flatMap(r=>r.price===null?[]:[r.price]), min=Math.min(...positives), max=Math.max(...positives)
  const pad=quotes.length?Math.max(max-min,(min+max)*.002)*.19:1;
@@ -81,10 +83,10 @@ function Timeline({asset,range,data,visible,selected,eventFrame,onClear,indexed=
  const tickCount=range==='7D'?7:5
  const focusFraction=selected?(selected.time-start)/(end.time-start):0
  return <Card className="panel timeline">
-  <div className="panel-head chart-head"><div><div className="kicker"><Activity size={15}/> MARKET OVERLAY</div><h2>{asset.name} <span>{indexed?" / INDEX 100":" / USD"}</span></h2></div>
-   <div className="price-readout"><strong>{close==null?'—':indexed?close.toFixed(2):priceFmt.format(close)}</strong><small className={move==null?'':move>=0?'up':'down'}>{move==null?'No quote comparison':signed(move,2)+'%'} <span> / {range}</span></small></div>
+  <div className="panel-head chart-head"><div><div className="kicker"><Activity size={15}/> MARKET OVERLAY</div><h2>{asset.name} <span>{indexed?" / INDEX 100":liveQuote?.unit==="USDT"?" / USDT":" / USD"}</span></h2></div>
+   <div className="price-readout"><strong>{displayPrice==null?'—':indexed?displayPrice.toFixed(2):priceFmt.format(displayPrice)}</strong><small className={move==null?'':move>=0?'up':'down'}>{move==null?'No quote comparison':signed(move,2)+'%'} <span> / {range}</span></small>{liveQuote&&<small>{liveQuote.source} · {markTime(Date.parse(liveQuote.observed_at))} UTC</small>}</div>
   </div>
-  <div className="legend"><span><i className="key-price"/> {indexed?"Price index · base 100":"Price · USD"}</span><span><i className="key-sentiment"/> Sentiment · 0–100</span><button aria-pressed={showMarks} disabled={empirical} onClick={()=>setShowMarks(v=>!v)}><Zap size={12}/> Events</button></div>
+  <div className="legend"><span><i className="key-price"/> {indexed?"Price index · base 100":"Price · quote currency"}</span><span><i className="key-sentiment"/> Sentiment · 0–100</span><button aria-pressed={showMarks} disabled={empirical} onClick={()=>setShowMarks(v=>!v)}><Zap size={12}/> Events</button></div>
   {selected&&<div className="selected-event" role="status"><Zap size={13}/><b>{selected.tag}</b><span>{dayFmt.format(selected.time)} {markTime(selected.time)} UTC</span><span>{selected.platform} · simulated</span></div>}
   <div className="chart-wrap" aria-label={asset.name+' price and sentiment chart'}>
    <ResponsiveContainer width="100%" height="100%">
@@ -145,13 +147,27 @@ function Feed({visible,platform,setPlatform,tag,onClearTag,selected,onSelect,emp
  <div className="feed-foot">{empirical?"Frozen aggregate research · live social API offline":"Simulated authors and scores · click to locate event"}</div>
  </Card>
 }
-function Heat({themes,total,range,selected,onTag,empirical=false}:{themes:View["themes"],total:number,range:Timeframe,selected:string|null,onTag:(tag:string)=>void,empirical?:boolean}) {
+function LiveFeed({headlines,status,tag,onClearTag}:{headlines:LiveHeadline[],status:string,tag:string|null,onClearTag:()=>void}){
+ const visible=tag?headlines.filter(h=>h.catalyst===tag):headlines
+ return <Card className="panel feed"><div className="panel-head"><div className="kicker"><Radio size={15}/> CATALYST WIRE</div>
+ <div className="feed-title"><h2>High-impact feed</h2><span className="counter">{visible.length}</span></div>
+ <div className="feed-filters"><span className="tag">NEWS / COMMUNITY</span>{tag&&<button className="tag filter-chip" onClick={onClearTag}>#{tag} ×</button>}</div></div>
+ <div className="feed-body">{!visible.length&&<p className="empty">No collected headlines in this window. Provider status: {status}.</p>}
+ {visible.map((h,i)=>{const polarity=h.sentiment_index>=55?'bullish':h.sentiment_index<=45?'bearish':'neutral';return <article key={h.seen_at+':'+i} className="post" style={{'--wire-accent':POLARITY[polarity].color} as CSSProperties}>
+ <div className="post-head"><span className="source-icon source-reddit"><MessageSquare size={13}/></span><strong>{h.source}</strong><span className="post-time">{dayFmt.format(new Date(h.published_at))} {markTime(Date.parse(h.published_at))}</span></div>
+ <p>{h.title}</p><div className="post-meta"><span className="tag">#{h.catalyst}</span><span className="wire-polarity">{POLARITY[polarity].label}</span><span>{h.signal_eligible?'Observed':'Backfill · display only'}</span></div>
+ <div className="confidence"><span>NLP sentiment</span><span className="bar"><i className="wire-confidence" style={{width:h.sentiment_index+'%'}}/></span><code>{h.sentiment_index.toFixed(1)}</code></div>
+ <div className="post-meta">{h.positive_votes!=null&&<span className="up">+{h.positive_votes} votes</span>}{h.negative_votes!=null&&<span className="down">−{h.negative_votes} votes</span>}
+ {h.url&&/^https?:\/\//i.test(h.url)&&<a href={h.url} target="_blank" rel="noopener noreferrer">Original source ↗</a>}</div></article>})}</div>
+ <div className="feed-foot">Collected provider sample · {status} · votes shown only if supplied</div></Card>
+}
+function Heat({themes,total,range,selected,onTag,empirical=false}:{themes:{tag:string;count:number}[],total:number,range:Timeframe,selected:string|null,onTag:(tag:string)=>void,empirical?:boolean}) {
  return <Card className="panel heat">
   <div className="panel-head heat-head"><div><div className="kicker"><Layers3 size={15}/> NARRATIVE DENSITY</div><h2>Keyword heatmap</h2></div><span className="heat-caption">Mention counts <b>{range}</b></span></div>
   <div className="tiles">{empirical&&!themes.length&&<p className="empty">Keyword-level aggregates are unavailable in the frozen archive.</p>}{themes.map(({tag,count},i)=><button key={tag} type="button" className="tile"
    aria-pressed={selected===tag} aria-label={'Filter by #'+tag} onClick={()=>onTag(tag)}
    style={{'--intensity':.09+.36*count/Math.max(1,themes[0].count)} as CSSProperties}
-   title={num.format(count)+' of '+num.format(total)+' included simulated posts'}>
+   title={num.format(count)+' matching collected items'}>
    <span className="tile-rank">{String(i+1).padStart(2,'0')}</span><b>#{tag}</b><code>{compact.format(count)}</code>
   </button>)}</div>
  </Card>
@@ -177,27 +193,39 @@ function App() {
    return ()=>controller.abort()
  },[key,empirical,symbol,range])
  const archive=empirical&&loaded?.key===key?loaded.study:null
+ const [liveLoaded,setLiveLoaded]=useState<LiveSnapshot|null>(null)
+ useEffect(()=>{
+  let active=true
+  const controller=new AbortController()
+  const tick=async()=>{try{const data=await loadLivePulse(symbol,controller.signal);if(active)setLiveLoaded(data)}
+    catch{if(active)setLiveLoaded(prev=>prev?.asset===symbol?{...prev,forecast_status:'live_stale'}:null)}}
+  setLiveLoaded(null);void tick()
+  const timer=window.setInterval(tick,300000)
+  return ()=>{active=false;controller.abort();window.clearInterval(timer)}
+ },[symbol])
+ const live=liveLoaded?.asset===symbol?liveLoaded:null
+ const liveView=live?liveWindow(live,range):null
  const simulation=useMemo(()=>empirical?null:makeSimulation(symbol),[symbol,empirical])
  const features=useMemo(()=>simulation?computeFeatures(simulation,filterSpam):null,[simulation,filterSpam])
  const demoReport=useMemo(()=>simulation&&features?makeView(simulation,features,range,filterSpam):null,[simulation,features,range,filterSpam])
  const research=useMemo(()=>features?runResearch(features.frames):null,[features])
  const emptyTime=Math.floor(Date.now()/HOUR)*HOUR
  const emptyRow:ResearchFrame={time:emptyTime,price:null,priceTime:null,posts:0,seen:null,excluded:null,flagged:null,scoreSum:null,sentiment:null,momentum:null,hourSentiment:null,hourVolume:0,z:null}
- const report:DisplayView=archive?.dashboard??demoReport??{start:emptyTime-RANGE[range].hours*HOUR,end:emptyRow,rows:[],quotes:[],index:null,total:null,discarded:null,flagged:null,active:0,bucketMinutes:60,events:[],themes:[]}
+ const report:DisplayView=liveView??archive?.dashboard??demoReport??{start:emptyTime-RANGE[range].hours*HOUR,end:emptyRow,rows:[],quotes:[],index:null,total:null,discarded:null,flagged:null,active:0,bucketMinutes:60,events:[],themes:[]}
  const visible=useMemo(()=>matchingEvents(report.events,platform,keyword),[report.events,platform,keyword])
  const highlights=useMemo(()=>new Set(visible.map(e=>e.id)),[visible])
  const {end,rows,total,discarded,index,flagged}=report
  const stance=index===null?'No usable posts':index>=55?'Bullish':index<=45?'Bearish':'Balanced'
- const filtered=empirical?(archive?100*archive.dataset.filtered_ratio:null):(total?100*(discarded??0)/total:0)
+ const filtered=live?(live.stats.raw_seen?100*live.stats.filtered_or_duplicate/live.stats.raw_seen:null):empirical?(archive?100*archive.dataset.filtered_ratio:null):(total?100*(discarded??0)/total:0)
  const z=end.z, momentum=end.momentum
- const q=archive?.horizons[horizon==='1H'?'1h':'4h'].forecast
- const forecast=q?{upsideProbability:q.upside_probability,downsideProbability:q.downside_probability,bias:forecastBias(q.upside_probability),sentiment:end.hourSentiment,momentum,volume:z,volumeMultiplier:1}:
+ const q=live?undefined:archive?.horizons[horizon==='1H'?'1h':'4h'].forecast
+ const forecast=live?{upsideProbability:.5,downsideProbability:.5,bias:"neutral" as const,sentiment:end.hourSentiment,momentum,volume:z,volumeMultiplier:1}:q?{upsideProbability:q.upside_probability,downsideProbability:q.downside_probability,bias:forecastBias(q.upside_probability),sentiment:end.hourSentiment,momentum,volume:z,volumeMultiplier:1}:
        computePriceForecast({sentiment_index:index,sentiment_momentum:momentum,volume_zscore:z},{window:range,horizon},filterSpam)
  const target=q?Date.parse(q.target_decision_at):end.time+FORECAST_HOURS[horizon]*HOUR
  const asset=ASSETS[symbol]
  const isCrypto=asset.market==='Crypto'
- const session=empirical?(isCrypto?'FROZEN ARCHIVE':archive?.dashboard.market_session??'FROZEN ARCHIVE'):marketSession(asset.market,end.time)
- const asOf=archive?Date.parse(archive.data_end):AS_OF
+ const session=live?(live.forecast_status==='live_streaming'?'LIVE STREAMING':live.forecast_status==='live_stale'?'LIVE DATA STALE':'LIVE · LIMITED'):empirical?(isCrypto?'FROZEN ARCHIVE':archive?.dashboard.market_session??'FROZEN ARCHIVE'):marketSession(asset.market,end.time)
+ const asOf=live?Date.parse(live.generated_at):archive?Date.parse(archive.data_end):AS_OF
  const clearFocus=()=>{setSelected(null);selectedFrom.current?.focus()}
  return <><header className="site-header"><div className="nav-shell">
   <div className="brand"><div className="brand-icon"><AudioLines size={22}/></div><div><b>PULSE<span> TERMINAL</span></b><small>SOCIAL INTELLIGENCE</small></div></div>
@@ -209,34 +237,34 @@ function App() {
    <Range value={range} options={Object.keys(RANGE) as Timeframe[]} onChange={v=>{setRange(v);setSelected(null)}} label="Timeframe"/>
   </div>
   <div className={'stream '+(isCrypto?'stream-crypto':'stream-equity')} data-session={session}
-   aria-label={session+(empirical?' · Empirical research, not live.':' market regime. Simulated replay; live APIs disconnected.')}><i/><div><b>{session}</b><small>{empirical?(archive?"Empirical study · historical":loadError?"Archive unavailable":"Loading archive…"):"Simulated replay · APIs offline"}</small></div></div>
+   aria-label={session+(live?' · Private live research.':empirical?' · Empirical research, not live.':' market regime. Simulated replay; live APIs disconnected.')}><i/><div><b>{session}</b><small>{live?("Market "+live.sources.market.status+" · News "+live.sources.news.status):empirical?(archive?"Empirical study · historical":loadError?"Archive unavailable":"Loading archive…"):"Simulated replay · APIs offline"}</small></div></div>
  </div></header>
  <main className="shell">
-  <div className="workspace-heading"><div><div className="breadcrumb">WORKSPACE <span>/</span> SOCIAL SENTIMENT</div><h1>Market Pulse</h1></div><div className="workspace-meta"><span className={isCrypto?'market-crypto':'market-equity'}>{asset.market.toUpperCase()}</span>{empirical&&!archive?<span>{loadError?"Archive unavailable":"Loading archive…"}</span>:<time dateTime={new Date(asOf).toISOString()}>{dayFmt.format(asOf)} {new Date(asOf).getUTCFullYear()} · {markTime(asOf)} UTC</time>}</div></div>
+  <div className="workspace-heading"><div><div className="breadcrumb">WORKSPACE <span>/</span> SOCIAL SENTIMENT</div><h1>Market Pulse</h1></div><div className="workspace-meta"><span className={isCrypto?'market-crypto':'market-equity'}>{asset.market.toUpperCase()}</span>{empirical&&!archive&&!live?<span>{loadError?"Archive unavailable":"Loading archive…"}</span>:<time dateTime={new Date(asOf).toISOString()}>{dayFmt.format(asOf)} {new Date(asOf).getUTCFullYear()} · {markTime(asOf)} UTC</time>}</div></div>
   <section className="metrics" aria-label="Sentiment metrics">
-   <Metric index="01" title="Sentiment index" Icon={Activity} aside={index!==null&&<Gauge value={index}/>} foot={range+' window · '+stance} hint={empirical?"Clean archive weighted sentiment; 50 neutral.":"Synthetic aggregate on a 0–100 scale; 50 is neutral."}><strong>{index?.toFixed(1)??'—'}</strong><span className="suffix"> / 100</span></Metric>
+   <Metric index="01" title="Sentiment index" Icon={Activity} aside={index!==null&&<Gauge value={index}/>} foot={range+' window · '+stance} hint={live?"First-seen news sentiment in completed hourly buckets; 50 neutral.":empirical?"Clean archive weighted sentiment; 50 neutral.":"Synthetic aggregate on a 0–100 scale; 50 is neutral."}><strong>{index?.toFixed(1)??'—'}</strong><span className="suffix"> / 100</span></Metric>
    <Metric index="02" title="Sentiment momentum" Icon={ChartNoAxesCombined} aside={<Spark rows={rows} value={momentum??0}/>} foot="EMA 1h − EMA 24h" hint="EMA spans 1h and 24h, rescaled to the selected chart resolution."><strong className={(momentum??0)>=0?'up':'down'}>{signed(momentum)}</strong><span className="suffix"> pts</span></Metric>
    <Metric index="03" title="Social volume Z-score" Icon={MessageSquare} aside={<span className={'metric-orb '+((z??0)>=2?'alert':'')}><Zap size={20}/></span>} foot={num.format(end.hourVolume)+' posts in latest hour'} hint="Compares the latest completed hour with matching UTC windows over the prior seven days."><strong>{signed(z,2)}</strong><span className="suffix"> σ</span></Metric>
    <Metric index="04" title="Bot / spam filtered" Icon={ShieldCheck}
     aside={<button type="button" className="filter-switch" role="switch" aria-checked={empirical||filterSpam} disabled={empirical} aria-label="Bot/spam filter"
       onClick={()=>{setFilterSpam(v=>!v);setSelected(null)}}><span>{empirical?'ON':filterSpam?'ON':'OFF'}</span><i/></button>}
-    foot={empirical?(archive?num.format(archive.dataset.filtered_count)+' / '+num.format(archive.dataset.total_raw_posts)+' · full archive':'Archive not loaded'):filterSpam?num.format(discarded??0)+' / '+num.format(total??0)+' posts · '+range:num.format(flagged??0)+' flagged · filter off'}
-    hint={empirical?"Frozen archive spam/dedup statistics; cannot rerun raw posts.":"Flag posts with more than three cashtags or low credibility."}><strong>{filtered?.toFixed(1)??"—"}</strong><span className="suffix"> %</span></Metric>
+    foot={live?num.format(live.stats.filtered_or_duplicate)+" / "+num.format(live.stats.raw_seen)+" · collected sample":empirical?(archive?num.format(archive.dataset.filtered_count)+' / '+num.format(archive.dataset.total_raw_posts)+' · full archive':'Archive not loaded'):filterSpam?num.format(discarded??0)+' / '+num.format(total??0)+' posts · '+range:num.format(flagged??0)+' flagged · filter off'}
+    hint={live?"Duplicate repeats and spam removed; no bot identity inference.":empirical?"Frozen archive spam/dedup statistics; cannot rerun raw posts.":"Flag posts with more than three cashtags or low credibility."}><strong>{filtered?.toFixed(1)??"—"}</strong><span className="suffix"> %</span></Metric>
   </section>
   <SignalForecast forecast={forecast} horizon={horizon} window={range} target={target}
-   regularQuote={q?q.market_window_status!=="outside_regular_session":hasPriceAtClose(asset.market,target)} spamEnabled={empirical||filterSpam} onHorizon={setHorizon} empirical={empirical} unavailable={empirical&&!archive} entryThreshold={q?.policy_threshold} exitThreshold={q?.exit_policy_threshold}/>
+   regularQuote={q?q.market_window_status!=="outside_regular_session":hasPriceAtClose(asset.market,target)} spamEnabled={empirical||filterSpam} onHorizon={setHorizon} empirical={empirical} unavailable={!!live||(empirical&&!archive)} unavailableReason={live?"Live headline NLP · price forecast not validated":undefined} entryThreshold={q?.policy_threshold} exitThreshold={q?.exit_policy_threshold}/>
   <section className="desk" aria-label="Sentiment workspace">
    <Timeline asset={asset} range={range} data={report} visible={highlights} selected={selected}
-    eventFrame={selected?features?.chartEvent.get(selected.time):undefined} onClear={clearFocus} empirical={empirical} indexed={archive?.price_unit==="index_base_100"}/>
-   <Feed visible={visible} platform={platform} setPlatform={v=>{setPlatform(v);setSelected(null)}}
+    eventFrame={selected?features?.chartEvent.get(selected.time):undefined} onClear={clearFocus} empirical={empirical} indexed={!live&&archive?.price_unit==="index_base_100"} liveQuote={live?.market_quote}/>
+   {live&&liveView?<LiveFeed headlines={liveView.headlines} status={live.sources.news.status.replaceAll("_"," ")+(live.sources.news.last_success?" · collected "+dayFmt.format(new Date(live.sources.news.last_success))+" "+markTime(Date.parse(live.sources.news.last_success))+" UTC":"")} tag={keyword} onClearTag={()=>setKeyword(null)}/>:<Feed visible={visible} platform={platform} setPlatform={v=>{setPlatform(v);setSelected(null)}}
     tag={keyword} onClearTag={()=>{setKeyword(null);setSelected(null)}} selected={selected}
-    onSelect={(e,from)=>{selectedFrom.current=from;setSelected(selected?.id===e.id?null:e)}} empirical={empirical}/>
+    onSelect={(e,from)=>{selectedFrom.current=from;setSelected(selected?.id===e.id?null:e)}} empirical={empirical}/>}
   </section>
   <Heat themes={report.themes} total={report.active} range={range} selected={keyword}
-   onTag={tag=>{setKeyword(tag===keyword?null:tag);setSelected(null)}} empirical={empirical}/>
-  <footer><div>{empirical?<><b>{archive?"EMPIRICAL STUDY (FROZEN ARCHIVE)":"EMPIRICAL ARCHIVE UNAVAILABLE"}</b> {archive?.price_unit==="index_base_100"?"Derived price index and research metrics; historical, not live.":"Historical aggregate research; not live."}</>:<><b>DEMO DATA</b> No empirical archive for this asset. Seeded simulation, APIs offline.</>}</div>
+   onTag={tag=>{setKeyword(tag===keyword?null:tag);setSelected(null)}} empirical={empirical&&!live}/>
+  <footer><div>{live?<><b>{session}</b> · Personal-use snapshot. Completed hourly bars; price model not validated on news feed. {live.fear_greed&&<><a href={live.fear_greed.url} target="_blank" rel="noopener noreferrer">Alternative.me Bitcoin Fear &amp; Greed</a>: {live.fear_greed.value}/100 · {live.fear_greed.classification} · daily.</>}</>:empirical?<><b>{archive?"EMPIRICAL STUDY (FROZEN ARCHIVE)":"EMPIRICAL ARCHIVE UNAVAILABLE"}</b> {archive?.price_unit==="index_base_100"?"Derived price index and research metrics; historical, not live.":"Historical aggregate research; not live."}</>:<><b>DEMO DATA</b> No empirical archive for this asset. Seeded simulation, APIs offline.</>}</div>
    <button className="research-link" type="button" aria-haspopup="dialog" onClick={()=>setResearchOpen(true)}>Historical research <ExternalLink size={13}/></button></footer>
-  <details className="method"><summary><CircleHelp size={14}/> Metric definitions</summary><p>{empirical?"Archive: weighted sentiment, previous 168-hour volume baseline, calibrated frozen XGBoost. No post-level feed or spam-toggle recalculation survives aggregation.":"Index: mean score of included posts in the selected window. Momentum: EMA 1h minus EMA 24h at the selected bucket resolution, warmed up on earlier data. Volume Z-score: latest hour versus matching UTC hours on the previous seven days using sample standard deviation. The bot filter removes posts with more than three cashtags or credibility below 0.35. Source and keyword filters change the feed and chart event highlights, not aggregate KPIs. Confidence and credibility are simulated."}</p></details>
+  <details className="method"><summary><CircleHelp size={14}/> Metric definitions</summary><p>{live?"Live: first-seen headlines; startup backlog is display-only. Volume Z requires 168 observed hours; source delays and gaps are not zero volume. Historical research is separate.":empirical?"Archive: weighted sentiment, previous 168-hour volume baseline, calibrated frozen XGBoost. No post-level feed or spam-toggle recalculation survives aggregation.":"Index: mean score of included posts in the selected window. Momentum: EMA 1h minus EMA 24h at the selected bucket resolution, warmed up on earlier data. Volume Z-score: latest hour versus matching UTC hours on the previous seven days using sample standard deviation. The bot filter removes posts with more than three cashtags or credibility below 0.35. Source and keyword filters change the feed and chart event highlights, not aggregate KPIs. Confidence and credibility are simulated."}</p></details>
   <ResearchDialog open={researchOpen} onClose={()=>setResearchOpen(false)} report={research} symbol={symbol} filterSpam={filterSpam} empirical={empirical} archive={archive} horizon={horizon}/>
  </main></>
 }

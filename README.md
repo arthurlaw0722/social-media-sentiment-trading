@@ -152,3 +152,7 @@ python export_empirical_dashboard.py --assets all --root data --dest docs/data
 ```
 
 Batch outputs include paired schema-valid `pulse_real_ASSET.json` and `pulse_output_ASSET.json`, per-ticker feature manifests/Parquet, a research report, and `universe_run_status.json`. Failed tickers are explicitly reported and the CLI exits nonzero; no synthetic replacement. Sparse data is retained as exploratory only (a >14-day social observation gap is not continuous archive coverage). The pinned default end is October 21, 2026. Changing the period remains retrospective, not independent confirmation. Historical price indices are not current trading forecasts.
+
+## Personal-use live ingestion
+
+[Live worker setup and provider limits](LIVE_INGESTION.md). Configure local `.env` keys, run `python live_ingestion.py --check-keys`, then `python live_ingestion.py --assets all --loop --interval 300`. Start `python api_server.py` and open the local terminal. The ten-asset live news and market data contract stays separate from frozen empirical backtesting. Public GitHub Pages continues serving the historical archive; private live data is never committed or uploaded by the scheduled workflow.

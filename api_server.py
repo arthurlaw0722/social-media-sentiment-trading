@@ -19,7 +19,7 @@ from typing import Literal
 
 import numpy as np
 import pandas as pd
-from fastapi import FastAPI, HTTPException, Query, Response
+from fastapi import FastAPI, HTTPException, Query, Response, Request
 from fastapi.middleware.cors import CORSMiddleware
 from jsonschema import Draft202012Validator, FormatChecker
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -384,6 +384,31 @@ def create_app(data_dir=None, *, allow_synthetic=False, origins=None, nlp_servic
         snapshot = store.load(asset)
         response.headers["Cache-Control"] = "no-store"
         return slice_output(snapshot,timeframe,full_oos)
+
+    @app.get("/api/v1/live/{asset}")
+    def live_snapshot(asset: str, request: Request, response: Response):
+        """Private local live data endpoint; do not expose personal-use news to Pages."""
+        from live_contract import LiveSnapshot
+        asset=asset.upper()
+        if asset not in ASSETS: raise HTTPException(404,"Unsupported asset")
+        local={"127.0.0.1","::1","localhost","testclient"}
+        allowed_origins={"http://127.0.0.1:8000","http://localhost:8000","http://127.0.0.1:5173","http://localhost:5173","http://127.0.0.1:4173","http://localhost:4173"}
+        origin=request.headers.get("origin")
+        if not request.client or request.client.host not in local or (origin and origin not in allowed_origins):
+            raise HTTPException(403,"Live data is restricted to the local personal-use dashboard")
+        path=store.root/f"pulse_live_{asset}.json"
+        if not path.is_file():raise HTTPException(404,"No live snapshot; start live_ingestion.py")
+        try:
+            payload=LiveSnapshot.model_validate_json(path.read_bytes())
+            if payload.asset!=asset:raise ValueError("Asset mismatch")
+            now=pd.Timestamp.now(tz="UTC")
+            if pd.Timestamp(payload.generated_at)>now+pd.Timedelta(seconds=60):raise ValueError("Future snapshot")
+            if now-pd.Timestamp(payload.generated_at)>pd.Timedelta(minutes=20):
+                payload.forecast_status="live_stale"
+        except Exception:
+            raise HTTPException(503,"Invalid live snapshot") from None
+        response.headers["Cache-Control"]="no-store"
+        return payload.model_dump(mode="json")
 
     @app.post("/api/v1/predict/live")
     def live(request: PredictRequest, response: Response):
