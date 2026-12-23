@@ -18,7 +18,7 @@ The screen borrows the time-aligned chart hierarchy of [TradingView layouts](htt
 
 ## Web preview
 
-The **Market Pulse** dashboard presents calibrated frozen-archive research for BTC, ETH, NVDA and TSLA. Switch assets, timeframes and forecast horizons to explore real aggregated sentiment, an indexed price overlay, and historical out-of-sample strategy performance. The equity overlay follows XNYS regular sessions rather than inventing prices overnight or on weekends. SOL remains an explicitly labelled simulation. Raw social posts, source-level filters and per-hour spam toggles are unavailable in empirical snapshots; the original interactive controls remain available in simulation. These are historical model outputs, not current-market forecasts or trading advice.
+The **Market Pulse** dashboard presents calibrated frozen-archive research for BTC, ETH, SOL, BNB, XRP, NVDA, TSLA, AAPL, MSFT and AMD. Switch assets, timeframes and forecast horizons to explore real aggregated sentiment, an indexed price overlay, and historical out-of-sample strategy performance. The equity overlay follows XNYS regular sessions rather than inventing prices overnight or on weekends. Assets without a validated archive show an unavailable status rather than mock prices or probabilities. Raw social posts, source-level filters and per-hour spam toggles are unavailable in empirical snapshots; the original interactive controls remain available in simulation. These are historical model outputs, not current-market forecasts or trading advice.
 
 For the dashboard source, use `cd web && npm ci && npm run typecheck && npm test && npm run dev`. Run `npm run publish:pages` from `web/` to regenerate the checked-in Pages dashboard assets. Regenerate Python research outputs separately with `python export_web.py`. The interactive CSV research workspace remains Streamlit.
 
@@ -121,7 +121,7 @@ Run the separate [hourly OOS backtest engine](BACKTEST_ENGINE.md) on the NLP Par
 
 **Completed empirical case:** [BTC & ETH six-month expanding walk-forward validation](VALIDATION_REPORT.md), with sparse-information features, training-only Q90 thresholds, and active/silent conditional results. The original [static 70/30 study](VALIDATION_REPORT_STATIC.md) is preserved. The archive has been inspected before, so the follow-up is retrospective, not independent confirmation. Detailed outputs are generated locally.
 
-**Dashboard now uses empirical BTC/ETH/NVDA/TSLA by default.** [Open Market Pulse](https://arthurlaw0722.github.io/social-media-sentiment-trading/) for derived frozen-archive research, an indexed price overlay and full OOS curves. For exact hourly USD quotes use the private data bundle with [local FastAPI](API_SERVER.md). The [execution-friction experiment](VALIDATION_REPORT.md) compares fixed Q90/Q75 hysteresis and minimum holding against the [earlier walk-forward study](VALIDATION_REPORT_WALK_FORWARD_V1.md); no fresh independent alpha is claimed.
+**Dashboard now uses empirical data for all registered assets by default.** [Open Market Pulse](https://arthurlaw0722.github.io/social-media-sentiment-trading/) for derived frozen-archive research, an indexed price overlay and full OOS curves. For exact hourly USD quotes use the private data bundle with [local FastAPI](API_SERVER.md). The [execution-friction experiment](VALIDATION_REPORT.md) compares fixed Q90/Q75 hysteresis and minimum holding against the [earlier walk-forward study](VALIDATION_REPORT_WALK_FORWARD_V1.md); no fresh independent alpha is claimed.
 
 **US equity study:** [NVDA & TSLA FinBERT walk-forward results](EQUITY_VALIDATION_REPORT.md) · [Equity runner](run_equity_validation.py). Six months of real timestamped equity posts and XNYS-verified Yahoo Finance regular bars; 5 bps per side, 252-session-day Sharpe, exact elapsed-hour targets and overnight sentiment decay. Reproduce using:
 
@@ -132,3 +132,23 @@ python export_empirical_dashboard.py --assets NVDA TSLA
 ```
 
 Use the matching private archive bundle for exact quotes and model reconstruction. The public snapshots show derived indexed prices, conditional research statistics and normalized OOS curves, not source quotes or individual posts.
+
+
+## Ten-asset batch research
+
+The same UI and FastAPI contract support five Binance spot assets (BTC, ETH, SOL, BNB, XRP; CryptoBERT) and five US equities (NVDA, TSLA, AAPL, MSFT, AMD; FinBERT). Equity hourly bars use XNYS native-session boundaries, no fabricated overnight quotes. The common runner uses frozen archive/model revisions and records the actual observed range and coverage for each asset.
+
+```bash
+python -m pip install -r requirements-api.txt
+python run_universe_validation.py --assets all --output-dir data --device cpu
+# Or run a subset; the old individual validation studies are preserved.
+python run_universe_validation.py --assets SOL BNB XRP AAPL MSFT AMD --output-dir data
+# Or generate frozen features first, then backtest them separately.
+python nlp_pipeline.py --assets all --output-dir data
+# Re-use audited frozen features, without fetching or rescoring texts.
+python backtest_engine.py --assets all --output-dir data
+# Produce anonymized static dashboard snapshots from successful artifacts.
+python export_empirical_dashboard.py --assets all --root data --dest docs/data
+```
+
+Batch outputs include paired schema-valid `pulse_real_ASSET.json` and `pulse_output_ASSET.json`, per-ticker feature manifests/Parquet, a research report, and `universe_run_status.json`. Failed tickers are explicitly reported and the CLI exits nonzero; no synthetic replacement. Sparse data is retained as exploratory only (a >14-day social observation gap is not continuous archive coverage). The pinned default end is October 21, 2026. Changing the period remains retrospective, not independent confirmation. Historical price indices are not current trading forecasts.

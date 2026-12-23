@@ -11,8 +11,13 @@
         "BTC",
         "ETH",
         "SOL",
+        "BNB",
+        "XRP",
         "NVDA",
-        "TSLA"
+        "TSLA",
+        "AAPL",
+        "MSFT",
+        "AMD"
       ]
     },
     "market_regime": {

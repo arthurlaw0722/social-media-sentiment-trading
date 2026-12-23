@@ -26,7 +26,8 @@ from xgboost import DMatrix, XGBClassifier
 
 LOG = logging.getLogger(__name__)
 HOUR = pd.Timedelta(hours=1)
-ASSETS = ("BTC", "ETH", "SOL", "NVDA", "TSLA")
+from nlp_pipeline import ASSETS as ASSET_REGISTRY, CRYPTO_ASSETS, resolve_assets
+ASSETS = tuple(ASSET_REGISTRY)
 HORIZONS = (1, 4)
 SENTIMENT_FEATURES = ["sentiment_index", "sentiment_momentum",
                       "sentiment_polarization", "volume_zscore"]
@@ -44,7 +45,7 @@ COST = FEE + SLIPPAGE
 EQUITY_FEE,EQUITY_SLIPPAGE=.00025,.00025
 
 def trading_cost(asset):
-    return (FEE,SLIPPAGE) if asset in ASSETS[:3] else (EQUITY_FEE,EQUITY_SLIPPAGE)
+    return (FEE,SLIPPAGE) if asset in CRYPTO_ASSETS else (EQUITY_FEE,EQUITY_SLIPPAGE)
 
 def walk_sentiment_features(data):
     return WF_SENTIMENT_FEATURES + (EQUITY_SESSION_FEATURES if "equity_session_mode" in data and bool(data.equity_session_mode.iloc[0]) else [])
@@ -291,7 +292,7 @@ def paired_brier_interval(rows, base, full, asset, repetitions=500):
     target = rows.target.to_numpy()
     diff = (base - target)**2 - (full - target)**2
     n = len(diff)
-    block = min(24 if asset in ASSETS[:3] else 10, n)
+    block = min(24 if asset in CRYPTO_ASSETS else 10, n)
     result = {"brier_improvement": float(diff.mean()), "block_observations": block,
               "ci95": None, "repetitions": repetitions}
     if n < block * 5:
@@ -312,7 +313,7 @@ def equity_metrics(curve, trades, asset):
     drawdown = float((1 - equity / peak).max())
     marks = pd.Series(equity[1:], index=pd.to_datetime([row["timestamp"] for row in curve], utc=True))
     # Daily marked equity; include entry cost on the first observed day.
-    if asset in ASSETS[:3]:
+    if asset in CRYPTO_ASSETS:
         daily = marks.resample("D").last().ffill().dropna()
         annual = 365
     else:
@@ -405,7 +406,7 @@ def lead_lag(data, start, end):
 
 def forecast_window(asset, reference, decision, hours):
     target = reference + hours * HOUR
-    if asset in ASSETS[:3]:
+    if asset in CRYPTO_ASSETS:
         return "continuous_market"
     import exchange_calendars as xcals
     calendar = xcals.get_calendar("XNYS")
@@ -672,7 +673,7 @@ def run(path, asset, mode="walk_forward", *, holdout_start=None):
         digest = hashlib.file_digest(handle, "sha256").hexdigest()
     fee,slippage=trading_cost(asset)
     output = {"schema_version": "pulse.quant.v1", "asset": asset,
-              "market_regime": "CRYPTO" if asset in ASSETS[:3] else "US_EQUITIES",
+              "market_regime": "CRYPTO" if asset in CRYPTO_ASSETS else "US_EQUITIES",
               "data_kind": provenance, "data_sha256": digest,
               "data_start": iso(data.index[0]), "data_end": iso(data.index[-1]),
               "generated_at": iso(pd.Timestamp.now(tz="UTC")),
@@ -721,12 +722,18 @@ def write_json(output, path):
 
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--asset", required=True, choices=ASSETS)
+    group=p.add_mutually_exclusive_group(required=True)
+    group.add_argument("--asset", choices=ASSETS)
+    group.add_argument("--assets", nargs="+",help="all or selected tickers")
     p.add_argument("--input", type=Path, help="Defaults to exports/processed_features_ASSET.parquet")
     p.add_argument("--output-dir", type=Path, default=Path("exports"))
     p.add_argument("--mode",choices=("walk_forward","static"),default="walk_forward",help="Use static only to reproduce legacy research")
     args = p.parse_args(argv)
     logging.basicConfig(level=logging.INFO)
+    if args.assets:
+        if args.input or args.mode!="walk_forward": p.error("Batch validation requires per-asset feature artifacts and walk-forward mode")
+        from run_universe_validation import run_batch
+        return run_batch(resolve_assets(args.assets),args.output_dir,reuse_features=True)
     path = args.input or Path("exports") / f"processed_features_{args.asset}.parquet"
     output = run(path, args.asset, mode=args.mode)
     for h, result in output["horizons"].items():

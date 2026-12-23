@@ -21,9 +21,26 @@ ASSETS = {
     "BTC": ("CRYPTO", "ElKulako/cryptobert", "StephanAkkerman/financial-tweets-crypto", "bitcoin"),
     "ETH": ("CRYPTO", "ElKulako/cryptobert", "StephanAkkerman/financial-tweets-crypto", "ethereum|ether"),
     "SOL": ("CRYPTO", "ElKulako/cryptobert", "StephanAkkerman/financial-tweets-crypto", "solana"),
+    "BNB": ("CRYPTO", "ElKulako/cryptobert", "StephanAkkerman/financial-tweets-crypto", "binance coin|bnb chain"),
+    "XRP": ("CRYPTO", "ElKulako/cryptobert", "StephanAkkerman/financial-tweets-crypto", "ripple"),
     "NVDA": ("US_EQUITIES", "ProsusAI/finbert", "StephanAkkerman/financial-tweets-stocks", "nvidia"),
     "TSLA": ("US_EQUITIES", "ProsusAI/finbert", "StephanAkkerman/financial-tweets-stocks", "tesla"),
+    "AAPL": ("US_EQUITIES", "ProsusAI/finbert", "StephanAkkerman/financial-tweets-stocks", "apple"),
+    "MSFT": ("US_EQUITIES", "ProsusAI/finbert", "StephanAkkerman/financial-tweets-stocks", "microsoft"),
+    "AMD": ("US_EQUITIES", "ProsusAI/finbert", "StephanAkkerman/financial-tweets-stocks", "advanced micro devices"),
 }
+CRYPTO_ASSETS = tuple(a for a, spec in ASSETS.items() if spec[0] == "CRYPTO")
+EQUITY_ASSETS = tuple(a for a, spec in ASSETS.items() if spec[0] == "US_EQUITIES")
+
+def resolve_assets(values, universe=tuple(ASSETS)):
+    """Resolve all or explicit unique tickers, preserving registry order."""
+    values = [str(v).upper() for v in values]
+    if values == ["ALL"]:
+        return tuple(universe)
+    if not values or "ALL" in values or set(values)-set(universe):
+        raise ValueError(f"Select all or tickers from {tuple(universe)}")
+    return tuple(a for a in universe if a in values)
+
 SLANG = {"rekt": -.90, "rug pull": -.95, "liquidated": -.85, "fud": -.60,
          "diamond hands": .75, "whale alert": .65, "earnings beat": .80, "guidance cut": -.85}
 EQUITY_SLANG = {"earnings beat":.80,"guidance cut":-.85,"price target raised":.70,"short squeeze":.65}
@@ -152,7 +169,7 @@ def filter_spam(posts: pd.DataFrame) -> tuple[pd.DataFrame, dict]:
 
 
 def slang_override(text, base, asset=None):
-    terms=EQUITY_SLANG if asset in ("NVDA","TSLA") else SLANG
+    terms=EQUITY_SLANG if asset in EQUITY_ASSETS else SLANG
     matches = [value for term, value in terms.items() if re.search(r"(?<!\w)" + re.escape(term).replace(r"\ ", r"\s+") + r"(?!\w)", text, re.I)]
     # Conflicting terms are averaged rather than privileging dictionary order.
     return float(np.mean(matches)) if matches else float(base)
@@ -190,7 +207,7 @@ def load_sentiment_predictor(asset: str, device="auto", revision=None):
                                                               trust_remote_code=False, use_safetensors=True).to(device).eval()
     pos, neg, _ = label_indices(model.config.id2label)
     def predictor(texts):
-        encoded = tokenizer(texts, padding=True, truncation=True, max_length=128 if asset in ("BTC","ETH","SOL") else 256,
+        encoded = tokenizer(texts, padding=True, truncation=True, max_length=128 if asset in CRYPTO_ASSETS else 256,
                             return_tensors="pt")
         with torch.inference_mode():
             probs = model(**{k:v.to(device) for k,v in encoded.items()}).logits.float().softmax(-1).cpu().numpy()
@@ -384,9 +401,11 @@ def sample_csv(asset,start,end,destination):
 
 def main(argv=None):
     p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--asset",choices=ASSETS,required=True)
-    p.add_argument("--start",required=True,help="UTC inclusive start, e.g. 2026-10-01")
-    p.add_argument("--end",required=True,help="UTC exclusive end, e.g. 2026-10-15")
+    group=p.add_mutually_exclusive_group(required=True)
+    group.add_argument("--asset",choices=ASSETS)
+    group.add_argument("--assets",nargs="+",help="all or selected tickers (real expanding validation via run_universe_validation.py)")
+    p.add_argument("--start",help="UTC inclusive start, e.g. 2026-10-01")
+    p.add_argument("--end",help="UTC exclusive end, e.g. 2026-10-15")
     sources=p.add_mutually_exclusive_group()
     sources.add_argument("--posts-csv",type=Path)
     sources.add_argument("--dataset",help="Alternative timestamped HF dataset (train split)")
@@ -400,6 +419,12 @@ def main(argv=None):
     p.add_argument("--output-dir",type=Path,default=Path("exports"))
     args=p.parse_args(argv)
     logging.basicConfig(level=logging.INFO,format="%(asctime)s %(levelname)s %(message)s")
+    if args.assets:
+        if args.posts_csv or args.prices_csv or args.sample or args.dataset or args.dataset_revision or args.model_revision or args.equity_interval!="1h":
+            p.error("Batch uses pinned real archives and provider-specific 1h bars; use --asset for custom single-asset inputs")
+        from run_universe_validation import run_batch,END
+        return run_batch(resolve_assets(args.assets),args.output_dir,start=args.start,end=args.end or END,device=args.device,batch_size=args.batch_size,features_only=True)
+    if not args.start or not args.end: p.error("--asset requires --start and --end; batch defaults to the pinned archive")
     start,end=validate_window(args.start,args.end)
     args.output_dir.mkdir(parents=True,exist_ok=True)
     csv_path=args.posts_csv
@@ -411,9 +436,23 @@ def main(argv=None):
     cleaned,stats=filter_spam(posts)
     if not len(cleaned):
         raise ValueError("No usable posts; check asset, date coverage and filtering")
+    native=args.asset in EQUITY_ASSETS and args.equity_interval=="1h"
+    if native:
+        start,end=start+pd.Timedelta(minutes=30),end-pd.Timedelta(minutes=30)
+        posts=posts.loc[posts.available_at.ge(start)&posts.available_at.lt(end)].copy()
+        offset=pd.Timedelta(minutes=30)
+        boundary=(posts.available_at-offset).dt.floor("h")+offset+HOUR
+        posts.loc[~(posts.metadata_asof.notna()&posts.metadata_asof.lt(boundary)),list(METADATA)]=np.nan
+        cleaned,stats=filter_spam(posts)
+        if cleaned.empty: raise ValueError("No usable posts in native equity window")
     prices,price_source=(load_price_csv(args.prices_csv,start,end) if args.prices_csv else fetch_prices(args.asset,start,end,args.equity_interval))
     scored,model=compute_sentiment(cleaned,args.asset,args.batch_size,args.device,args.model_revision)
-    result=build_features(scored,prices,start,end)
+    if native:
+        from run_equity_validation import validate_bars,audit_corporate_actions
+        validate_bars(prices,start,end)
+        if not args.prices_csv: price_source["corporate_actions"]=audit_corporate_actions(args.asset,start,end)
+    result=build_features(scored,prices,start,end,equity_native_grid=native)
+    if native: result["equity_session_mode"]=True
     result.insert(0,"asset",args.asset)
     result["post_data_kind"]=source["kind"]
     out=args.output_dir/f"processed_features_{args.asset}.parquet"

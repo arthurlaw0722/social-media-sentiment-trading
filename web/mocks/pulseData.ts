@@ -114,12 +114,12 @@ const templates = {
     ['OptionsFlow','neutral','Reddit',72,'Much of the print is part of a collar; call and put legs should be read together rather than as separate directional trades.'],
     ['Guidance','bearish','Reddit',79,'The new range implies a weaker cash conversion quarter once deferred orders and capex timing are normalised.'],
   ],
-} as const satisfies Record<Symbol,readonly WireRow[]>
+} as const satisfies Partial<Record<Symbol,readonly WireRow[]>>
 
 const normalise=(text:string)=>text.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu,' ').trim()
 export function pulseWire(symbol:Symbol):WireEvent[] {
   const seen=new Set<string>()
-  return templates[symbol].flatMap(([catalyst_tag,sentiment_polarity,platform,confidence,text],i)=>{
+  return ((templates as Partial<Record<Symbol,readonly WireRow[]>>)[symbol]??[]).flatMap(([catalyst_tag,sentiment_polarity,platform,confidence,text],i)=>{
     const key=normalise(text)
     if(!key||seen.has(key)) return []
     seen.add(key)

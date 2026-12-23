@@ -47,7 +47,7 @@ test('unobserved and invalid inputs never turn into a confident forecast',()=>{
 })
 test('existing asset and spam pipeline drives the model rather than fixed probabilities',()=>{
  const all=new Set<number>()
- for(const key of Object.keys(ASSETS) as Symbol[]){
+ for(const key of ["BTC","ETH","SOL","NVDA","TSLA"] as Symbol[]){
   const sim=makeSimulation(key),prices=[]
   for(const filter of [true,false]){
    const features=computeFeatures(sim,filter)

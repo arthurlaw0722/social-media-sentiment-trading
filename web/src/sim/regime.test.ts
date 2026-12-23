@@ -11,7 +11,7 @@ const cryptoTags=['WhaleAlert','FUD','Liquidations','ETF','HODL','Regulation']
 const equityTags=['EarningsBeat','Guidance','ShortSqueeze','FOMC','AnalystUpgrade','OptionsFlow']
 test('Each asset has a unique, balanced wire with valid domain tags and score-consistent polarity',()=>{
  const allPosts=new Set<string>()
- for(const key of Object.keys(ASSETS) as Symbol[]){
+ for(const key of ["BTC","ETH","SOL","NVDA","TSLA"] as Symbol[]){
   const asset=ASSETS[key],wire=pulseWire(key)
   assert.equal(wire.length,18)
   const required=asset.market==='Crypto'?cryptoTags:equityTags

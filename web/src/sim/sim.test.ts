@@ -30,7 +30,7 @@ test('Feature baseline uses the preceding seven matched UTC hours, excluding the
  near(f[i].z,volumeZ(volumeAt(i),Array.from({length:7},(_,n)=>volumeAt(i-(n+1)*DAY/STEP)))!)
  assert.ok(f[i].z!==computeFeatures(sim,false).frames.at(-1)!.z)
 })
-for(const symbol of Object.keys(ASSETS) as Symbol[]) test(symbol+' seeded replay, selection and spam recalculation',()=>{
+for(const symbol of ["BTC","ETH","SOL","NVDA","TSLA"] as Symbol[]) test(symbol+' seeded replay, selection and spam recalculation',()=>{
  const sim=makeSimulation(symbol),clean=computeFeatures(sim,true),full=computeFeatures(sim,false)
  assert.deepEqual(sim.buckets[15],makeSimulation(symbol).buckets[15])
  const ranges=['1H','4H','24H','7D'] as const

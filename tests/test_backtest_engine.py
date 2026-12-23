@@ -11,7 +11,7 @@ from backtest_engine import (
     chronological_split, fit_model, forward_returns, labelled, load_features,
     main, run_horizon, simulate,
 )
-from nlp_pipeline import build_features
+from nlp_pipeline import build_features, CRYPTO_ASSETS
 
 
 def fixture(asset="BTC", n=2400):
@@ -26,7 +26,7 @@ def fixture(asset="BTC", n=2400):
                          "open": opening, "high": np.maximum(opening, close),
                          "low": np.minimum(opening, close), "close": close,
                          "volume": rng.integers(1000, 10000, n)})
-    if asset not in ASSETS[:3]:
+    if asset not in CRYPTO_ASSETS:
         # Mimic hourly source closes on :30, with equity session gaps.
         bars["price_open_at"] += pd.Timedelta(minutes=30)
         bars["price_close_at"] += pd.Timedelta(minutes=30)

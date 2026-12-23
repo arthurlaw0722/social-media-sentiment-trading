@@ -52,7 +52,7 @@ def first_present(row, aliases):
     return None
 
 
-def extract_posts(stream: Iterable[dict], now, assets=ASSETS):
+def extract_posts(stream: Iterable[dict], now, assets=ASSETS, *, allow_missing=False):
     """Keep only asset-associated raw text and point-in-time metadata in memory."""
     rows = {a:[] for a in assets}
     seen, invalid_time, future = 0, 0, 0
@@ -97,13 +97,13 @@ def extract_posts(stream: Iterable[dict], now, assets=ASSETS):
             rows[asset].append({**entry,"asset":asset,"available_at":available})
     if not supported_schema:
         raise ValueError("Dataset has no timestamp/text columns; undated sentiment benchmarks cannot be used.")
-    if not all(rows.values()):
+    if not allow_missing and not all(rows.values()):
         raise ValueError("Archive lacks dated, asset-attributed original posts")
     return {a:pd.DataFrame(v) for a,v in rows.items()}, {"archive_rows_scanned":seen,
                     "invalid_asset_matched_timestamps":invalid_time,"future_rows_excluded":future}
 
 
-def select_window(raw, months, end=None):
+def select_window(raw, months, end=None, *, allow_sparse=False):
     """Latest N calendar months, anchored to the last observed available post (or explicit end)."""
     latest = max(d.available_at.max() for d in raw.values())
     anchor = nlp.utc(end) if end else latest.floor("h")+nlp.HOUR
@@ -126,7 +126,7 @@ def select_window(raw, months, end=None):
         # A sparse discussion archive is not a complete firehose. Require no
         # 14-day gap including boundaries; disclose smaller gaps and coverage.
         gaps = pd.concat([pd.Series([start]),s.reset_index(drop=True),pd.Series([end])],ignore_index=True).diff().dropna()
-        if gaps.max() > pd.Timedelta(days=14):
+        if gaps.max() > pd.Timedelta(days=14) and not allow_sparse:
             raise ValueError(f"{asset}: archive has a >14-day gap; cannot call it continuous multi-month coverage")
     return posts,start,end
 
@@ -159,10 +159,10 @@ def fetch_real_dataset(dataset=DEFAULT_DATASET, revision=None, months=6, end=Non
                              "requested_months":months,"archive_latest_available":quant.iso(archive_latest),**scan}
 
 
-def coverage(posts, cleaned, frame, start,end, stats):
+def coverage(posts, cleaned, frame, start,end, stats, *, allow_sparse=False):
     observed = cleaned.available_at.sort_values()
     gaps = pd.concat([pd.Series([start]),observed.reset_index(drop=True),pd.Series([end])],ignore_index=True).diff().dropna()
-    if (observed.iloc[-1]-observed.iloc[0]).days < 80 or gaps.max() > pd.Timedelta(days=14):
+    if (observed.iloc[-1]-observed.iloc[0]).days < 80 or (gaps.max() > pd.Timedelta(days=14) and not allow_sparse):
         raise ValueError("Insufficient continuous cleaned-post coverage")
     total = len(frame)
     return {**stats,"first_post_available":quant.iso(posts.available_at.min()),"last_post_available":quant.iso(posts.available_at.max()),
@@ -446,7 +446,7 @@ def render_report(outputs,source):
     return "\n".join(lines)+"\n"
 
 
-def obtain_features(asset, raw, start, end, source, predictor, model_info, batch_size):
+def obtain_features(asset, raw, start, end, source, predictor, model_info, batch_size, *, allow_sparse=False):
     clean,stats=nlp.filter_spam(raw)
     if clean.empty:
         raise ValueError(f"{asset}: no usable posts")
@@ -459,7 +459,7 @@ def obtain_features(asset, raw, start, end, source, predictor, model_info, batch
     classifier={**model_info,"point_in_time_weighted_posts":info["point_in_time_weighted_posts"]}
     frame=nlp.build_features(scored,prices,start,end)
     frame.insert(0,"asset",asset); frame["post_data_kind"]="huggingface"
-    stats=coverage(raw,clean,frame,start,end,stats)
+    stats=coverage(raw,clean,frame,start,end,stats,allow_sparse=allow_sparse)
     manifest={"asset":asset,"start":quant.iso(start),"end":quant.iso(end),"posts":source,"prices":price_source,
               "classifier":classifier,"filter":stats,"research_only":True,
               "availability_limit":"Archived source coverage and collection/first availability are imperfect; no present-day engagement used."}

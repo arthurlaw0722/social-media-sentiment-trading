@@ -1,5 +1,5 @@
 import type { Symbol,Timeframe } from '../sim/types.ts'
-import { RANGE } from '../sim/types.ts'
+import { RANGE,ASSETS } from '../sim/types.ts'
 import type { ResearchView,ResearchFrame,PulseResponse } from '../api/pulseClient.ts'
 
 export type ComparativeMetric={roc_auc:number|null;ic:number|null;log_loss:number;brier_score:number}
@@ -19,7 +19,7 @@ type PublicSnapshot=Omit<EmpiricalStudy,'dashboard'|'price_unit'> & {
  schema_version:'pulse.empirical.v1';data_kind:'huggingface';price_unit:'index_base_100';rows:ResearchFrame[];
  indices:Record<Timeframe,number|null>;non_regular_bands?:{start:number;end:number}[];market_session?:"REGULAR HOURS"|"AFTER-HOURS"|null
 }
-const isRealAsset=(asset:Symbol)=>asset==='BTC'||asset==='ETH'||asset==='NVDA'||asset==='TSLA'
+const isRealAsset=(asset:Symbol)=>Object.hasOwn(ASSETS,asset)
 export {isRealAsset}
 const finite=(n:unknown):n is number=>typeof n==='number'&&Number.isFinite(n)
 function validateStudy(study:EmpiricalStudy,asset:Symbol):EmpiricalStudy {
@@ -60,7 +60,7 @@ export function adaptPublic(value:PublicSnapshot,asset:Symbol,range:Timeframe):E
  return validateStudy({asset:value.asset,data_end:value.data_end,price_unit:value.price_unit,cost_per_side:value.cost_per_side,dataset:value.dataset,horizons:value.horizons,dashboard},asset)
 }
 /** Local/API deployment first; GitHub Pages has no Python runtime and loads
- * anonymous derived archive snapshots. No synthetic fallback for validated BTC/ETH/NVDA/TSLA. */
+ * anonymous derived archive snapshots. No synthetic fallback for any registered asset. */
 export async function loadPulse(asset:Symbol,range:Timeframe,signal?:AbortSignal):Promise<EmpiricalStudy> {
  const options:RequestInit={signal,cache:'no-store'}
  if(!isRealAsset(asset)) throw new Error('No empirical study for this asset')

@@ -22,7 +22,7 @@ DATASET="StephanAkkerman/financial-tweets-stocks"
 FINBERT_REVISION="0bc2ac10dda6929bcb1f77ccc43c7ec5c424f031"
 
 
-def fetch_equity_posts(dataset=DATASET,revision=None,months=6,end=None,archive=None):
+def fetch_equity_posts(dataset=DATASET,revision=None,months=6,end=None,archive=None,assets=ASSETS):
     from datasets import Dataset,load_dataset
     from huggingface_hub import HfApi,hf_hub_download
     if not 4<=months<=6:
@@ -41,7 +41,7 @@ def fetch_equity_posts(dataset=DATASET,revision=None,months=6,end=None,archive=N
         stream=Dataset.from_parquet(str(local),columns=columns).to_iterable_dataset()
     else:
         stream=load_dataset(dataset,split="train",streaming=True,revision=sha)
-    raw,scan=common.extract_posts(stream,pd.Timestamp.now(tz="UTC").floor("h"),assets=ASSETS)
+    raw,scan=common.extract_posts(stream,pd.Timestamp.now(tz="UTC").floor("h"),assets=assets)
     posts,start,end=common.select_window(raw,months,end)
     offset=pd.Timedelta(minutes=30)
     first=min(p.available_at.min() for p in posts.values())

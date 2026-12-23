@@ -55,8 +55,8 @@ const dec=(x:number|null|undefined)=>x==null?"—":x.toFixed(4)
 const reportBase="https://github.com/arthurlaw0722/social-media-sentiment-trading/blob/main/"
 function EmpiricalResearch({archive,horizon}:{archive:EmpiricalStudy;horizon:ForecastHorizon}){
  const r=archive.horizons[horizon==="1H"?"1h":"4h"]
- const equity=archive.asset==="NVDA"||archive.asset==="TSLA"
- const reportLink=reportBase+(equity?"EQUITY_VALIDATION_REPORT.md":"VALIDATION_REPORT.md")
+ const equity=["NVDA","TSLA","AAPL","MSFT","AMD"].includes(archive.asset)
+ const reportLink=reportBase+(["BTC","ETH"].includes(archive.asset)?"VALIDATION_REPORT.md":["NVDA","TSLA"].includes(archive.asset)?"EQUITY_VALIDATION_REPORT.md":"UNIVERSE_VALIDATION_REPORT.md")
  const cost=(archive.cost_per_side??(equity ? .0005 : .0015))*10000
  const full=r.backtest.xgboost_full.metrics,baseline=r.backtest.xgboost_baseline_matched_gate.metrics,benchmark=r.backtest.buy_hold.metrics
  const series=new Map<string,{day:string;full?:number;baseline?:number;buyHold?:number}>()

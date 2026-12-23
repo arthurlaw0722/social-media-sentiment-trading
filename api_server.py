@@ -65,7 +65,7 @@ EQUITY_TAGS = {
 
 
 def catalyst(text, asset):
-    rules = CRYPTO_TAGS if asset in ASSETS[:3] else EQUITY_TAGS
+    rules = CRYPTO_TAGS if asset in nlp.CRYPTO_ASSETS else EQUITY_TAGS
     return next((tag for tag, pattern in rules.items() if re.search(pattern, text, re.I)), "Unclassified")
 
 
@@ -349,7 +349,7 @@ def slice_output(snapshot, timeframe, full_oos=False):
         for col in ("close","sentiment_index","sentiment_momentum","volume_zscore"):
             display_frame[col] = pd.to_numeric(display_frame[col],errors="raise").astype(float)
     output["dashboard"] = dashboard_frames(display_frame,start,end,output.get("source_manifest"))
-    if output["asset"] in ("NVDA","TSLA") and output["dashboard"] is not None:
+    if output["asset"] in nlp.EQUITY_ASSETS and output["dashboard"] is not None:
         import exchange_calendars as xcals
         cal=xcals.get_calendar("XNYS")
         days=cal.sessions_in_range(pd.Timestamp(start.tz_convert("America/New_York").date()),

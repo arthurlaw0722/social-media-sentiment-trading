@@ -229,3 +229,8 @@ data/processed_features_*.parquet
 data/processed_features_*.json
 data/pulse_output_*.json
 data/pulse_real_*.json
+
+# Local batch validation status and staging
+data/universe_run_status.json
+data/.universe-*/
+data/UNIVERSE_VALIDATION_REPORT.md

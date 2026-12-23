@@ -3,6 +3,7 @@ from pathlib import Path
 import json
 import argparse
 from api_server import DataStore,slice_output
+from nlp_pipeline import resolve_assets
 
 def export(root=Path("data"),dest=Path("docs/data"),assets=("BTC","ETH")):
     store=DataStore(root)
@@ -38,6 +39,6 @@ def export(root=Path("data"),dest=Path("docs/data"),assets=("BTC","ETH")):
         (dest/f"pulse_real_{a}.json").write_text(json.dumps(data,separators=(",",":"),allow_nan=False)+"\n")
 if __name__=="__main__":
     p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--assets",nargs="+",choices=("BTC","ETH","NVDA","TSLA"),default=("BTC","ETH"))
+    p.add_argument("--assets",nargs="+",default=("BTC","ETH"))
     p.add_argument("--root",type=Path,default=Path("data"));p.add_argument("--dest",type=Path,default=Path("docs/data"))
-    a=p.parse_args();export(a.root,a.dest,a.assets)
+    a=p.parse_args();export(a.root,a.dest,resolve_assets(a.assets))
