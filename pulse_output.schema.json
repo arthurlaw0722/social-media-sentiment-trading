@@ -259,6 +259,31 @@
             },
             "spam_filter_toggle_available": {
               "const": false
+            },
+            "non_regular_bands": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "start": {
+                    "type": "number"
+                  },
+                  "end": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "start",
+                  "end"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "market_session": {
+              "enum": [
+                "REGULAR HOURS",
+                "AFTER-HOURS"
+              ]
             }
           },
           "required": [

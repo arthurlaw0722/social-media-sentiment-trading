@@ -52,9 +52,9 @@ def first_present(row, aliases):
     return None
 
 
-def extract_posts(stream: Iterable[dict], now):
+def extract_posts(stream: Iterable[dict], now, assets=ASSETS):
     """Keep only asset-associated raw text and point-in-time metadata in memory."""
-    rows = {a:[] for a in ASSETS}
+    rows = {a:[] for a in assets}
     seen, invalid_time, future = 0, 0, 0
     supported_schema = False
     for r in stream:
@@ -71,8 +71,8 @@ def extract_posts(stream: Iterable[dict], now):
             tickers = list(tickers)
         elif not isinstance(tickers,(list,tuple,np.ndarray)):
             tickers = []
-        assets = [a for a in ASSETS if nlp._asset_match(text,a,tickers)]
-        if not assets:
+        matched_assets = [a for a in assets if nlp._asset_match(text,a,tickers)]
+        if not matched_assets:
             continue
         published = timestamp_value(first_present(r,TIMESTAMP_ALIASES))
         if pd.isna(published):
@@ -93,12 +93,12 @@ def extract_posts(stream: Iterable[dict], now):
         if available >= now:
             future += 1
             continue
-        for asset in assets:
+        for asset in matched_assets:
             rows[asset].append({**entry,"asset":asset,"available_at":available})
     if not supported_schema:
         raise ValueError("Dataset has no timestamp/text columns; undated sentiment benchmarks cannot be used.")
     if not all(rows.values()):
-        raise ValueError("Archive lacks dated, asset-attributed BTC or ETH original posts")
+        raise ValueError("Archive lacks dated, asset-attributed original posts")
     return {a:pd.DataFrame(v) for a,v in rows.items()}, {"archive_rows_scanned":seen,
                     "invalid_asset_matched_timestamps":invalid_time,"future_rows_excluded":future}
 

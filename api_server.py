@@ -28,7 +28,7 @@ import nlp_pipeline as nlp
 from backtest_engine import (
     ASSETS, HOUR, HORIZONS, PRICE_FEATURES, SENTIMENT_FEATURES, build_model_features,
     chronological_split, finite, fit_model, forecast_window, iso, labelled, load_features,
-    WF_SENTIMENT_FEATURES, COVERAGE_FEATURES, walk_forward_partitions, fold_model, fold_policy,
+    WF_SENTIMENT_FEATURES, COVERAGE_FEATURES, EQUITY_SESSION_FEATURES, walk_sentiment_features, walk_forward_partitions, fold_model, fold_policy,
 )
 
 LOG = logging.getLogger(__name__)
@@ -169,7 +169,7 @@ class DataStore:
                     recorded = snapshot.payload["horizons"][f"{h}h"]["forecast"]["xgboost"]
                     if snapshot.payload.get("validation_method")=="expanding_walk_forward":
                         fit,cal,policy,_=walk_forward_partitions(labelled(frame,h),pd.Timestamp(recorded["trained_before"]))
-                        model,threshold,exit_threshold=fold_policy("xgboost",PRICE_FEATURES+WF_SENTIMENT_FEATURES,fit,cal,policy)
+                        model,threshold,exit_threshold=fold_policy("xgboost",PRICE_FEATURES+walk_sentiment_features(frame),fit,cal,policy)
                         if "exit_policy_threshold" in recorded and not np.isclose(exit_threshold,recorded["exit_policy_threshold"],atol=1e-6,rtol=0):
                             raise ValueError("Reconstructed exit threshold differs")
                         if not np.isclose(threshold,recorded["policy_threshold"],atol=1e-6,rtol=0):
@@ -250,7 +250,7 @@ def scenario_row(frame, score, manifest):
     history = frame.loc[:t]
     latest = history.iloc[-1]
     n = int(latest.post_volume)
-    weight, weighted, _ = weighted_totals(latest, manifest)
+    weight, weighted, unweighted = weighted_totals(latest, manifest)
     index = 50 * (1 + (weighted + score) / (weight + 1))
     # Ratio counts and EMA from the same prefix and definitions used in build_features.
     sentiment = history.sentiment_index.copy()
@@ -268,6 +268,15 @@ def scenario_row(frame, score, manifest):
     result.loc[t, "post_volume"] = n+1
     if all(c in result for c in COVERAGE_FEATURES):
         result.loc[t, COVERAGE_FEATURES] = [0.,index/50-1,int(history.post_volume.iloc[-3:].sum())+1]
+    if "equity_session_mode" in history and bool(history.equity_session_mode.iloc[0]):
+        updated=history.copy()
+        updated.loc[t,"post_volume"]=n+1
+        updated.loc[t,"sentiment_index"]=index
+        updated.loc[t,"sentiment_weight_sum"]=weight+1
+        updated.loc[t,"sentiment_weighted_score_sum"]=weighted+score
+        updated.loc[t,"sentiment_unweighted_score_sum"]=unweighted+score
+        computed=build_model_features(updated)
+        result.loc[t,EQUITY_SESSION_FEATURES]=computed.loc[t,EQUITY_SESSION_FEATURES].to_numpy(dtype=float)
     return result
 
 
@@ -340,6 +349,22 @@ def slice_output(snapshot, timeframe, full_oos=False):
         for col in ("close","sentiment_index","sentiment_momentum","volume_zscore"):
             display_frame[col] = pd.to_numeric(display_frame[col],errors="raise").astype(float)
     output["dashboard"] = dashboard_frames(display_frame,start,end,output.get("source_manifest"))
+    if output["asset"] in ("NVDA","TSLA") and output["dashboard"] is not None:
+        import exchange_calendars as xcals
+        cal=xcals.get_calendar("XNYS")
+        days=cal.sessions_in_range(pd.Timestamp(start.tz_convert("America/New_York").date()),
+                                   pd.Timestamp(end.tz_convert("America/New_York").date()))
+        cursor=start;bands=[];regular=False
+        for day in days:
+            a,b=cal.session_open(day),cal.session_close(day)
+            regular=regular or a<=end<b
+            x,y=max(start,a),min(end,b)
+            if x<y:
+                if cursor<x: bands.append({"start":ms(cursor),"end":ms(x)})
+                cursor=max(cursor,y)
+        if cursor<end: bands.append({"start":ms(cursor),"end":ms(end)})
+        output["dashboard"]["non_regular_bands"]=bands
+        output["dashboard"]["market_session"]="REGULAR HOURS" if regular else "AFTER-HOURS"
     return output
 
 
@@ -396,7 +421,7 @@ def create_app(data_dir=None, *, allow_synthetic=False, origins=None, nlp_servic
                     "snapshot_as_of":iso(as_of),"reference_price_at":iso(reference),
                     "reference_price":float(row.close.iloc[0]),
                     "snapshot_age_seconds":max(0.,(now-reference).total_seconds()),
-                    "updated_features":{key:finite(row[key].iloc[0]) for key in (WF_SENTIMENT_FEATURES if snapshot.payload.get("validation_method")=="expanding_walk_forward" else SENTIMENT_FEATURES)},
+                    "updated_features":{key:finite(row[key].iloc[0]) for key in (walk_sentiment_features(snapshot.frame) if snapshot.payload.get("validation_method")=="expanding_walk_forward" else SENTIMENT_FEATURES)},
                     "forecasts":forecasts}
         finally:
             slots.release()

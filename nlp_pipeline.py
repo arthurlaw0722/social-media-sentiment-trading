@@ -26,6 +26,7 @@ ASSETS = {
 }
 SLANG = {"rekt": -.90, "rug pull": -.95, "liquidated": -.85, "fud": -.60,
          "diamond hands": .75, "whale alert": .65, "earnings beat": .80, "guidance cut": -.85}
+EQUITY_SLANG = {"earnings beat":.80,"guidance cut":-.85,"price target raised":.70,"short squeeze":.65}
 CASHTAG = re.compile(r"(?<!\w)\$[A-Za-z][A-Za-z0-9]{0,14}(?!\w)")
 SPAM = re.compile(r"\b(?:airdrops?|giveaways?|dm\s+me)\b", re.I)
 METADATA = ("followers", "likes", "replies", "retweets")
@@ -150,8 +151,9 @@ def filter_spam(posts: pd.DataFrame) -> tuple[pd.DataFrame, dict]:
     return clean.reset_index(drop=True), stats
 
 
-def slang_override(text, base):
-    matches = [value for term, value in SLANG.items() if re.search(r"(?<!\w)" + re.escape(term).replace(r"\ ", r"\s+") + r"(?!\w)", text, re.I)]
+def slang_override(text, base, asset=None):
+    terms=EQUITY_SLANG if asset in ("NVDA","TSLA") else SLANG
+    matches = [value for term, value in terms.items() if re.search(r"(?<!\w)" + re.escape(term).replace(r"\ ", r"\s+") + r"(?!\w)", text, re.I)]
     # Conflicting terms are averaged rather than privileging dictionary order.
     return float(np.mean(matches)) if matches else float(base)
 
@@ -214,7 +216,7 @@ def compute_sentiment(posts: pd.DataFrame, asset: str, batch_size=32, device="au
         scores = np.asarray(predictor(texts),dtype=float)
         if scores.shape != (len(texts),) or not np.isfinite(scores).all() or (np.abs(scores)>1.000001).any():
             raise ValueError("Invalid classifier scores")
-        values.extend(slang_override(text, score) for text,score in zip(texts,scores))
+        values.extend(slang_override(text, score, asset) for text,score in zip(texts,scores))
     result["sentiment_score"] = values
     result["influence_weight"] = influence_weights(result)
     return result, {**info, "point_in_time_weighted_posts":int(result["followers"].notna().sum())}
@@ -305,12 +307,19 @@ def fetch_prices(asset, start, end, equity_interval="1h"):
     return _validate_prices(data), {"provider":"Yahoo Finance/yfinance","symbol":asset,"interval":equity_interval,"adjusted":False}
 
 
-def build_features(posts: pd.DataFrame, prices: pd.DataFrame, start, end) -> pd.DataFrame:
+def build_features(posts: pd.DataFrame, prices: pd.DataFrame, start, end, *, equity_native_grid=False) -> pd.DataFrame:
     """UTC hourly decision grid. Never use a price or post unavailable at its boundary."""
-    start,end=validate_window(start,end)
+    if equity_native_grid:
+        start,end=utc(start),utc(end)
+        if start.minute!=30 or end.minute!=30 or start.second or end.second or start>=end or end>pd.Timestamp.now(tz="UTC"):
+            raise ValueError("Native equity grid requires completed :30 UTC boundaries")
+        offset=pd.Timedelta(minutes=30)
+    else:
+        start,end=validate_window(start,end)
+        offset=pd.Timedelta(0)
     index=pd.date_range(start+HOUR,end,freq="h",name="timestamp")
     data=posts.loc[posts["available_at"].ge(start)&posts["available_at"].lt(end)].copy()
-    data["timestamp"]=bucket_end(data["available_at"])
+    data["timestamp"]=(data["available_at"]-offset).dt.floor("h")+offset+HOUR
     data["weighted_score"]=data["sentiment_score"]*data["influence_weight"]
     data["positive"]=(data["sentiment_score"]>0).astype(int)
     data["negative"]=(data["sentiment_score"]<0).astype(int)
@@ -342,7 +351,7 @@ def build_features(posts: pd.DataFrame, prices: pd.DataFrame, start, end) -> pd.
     # For exact Binance hours these are true matching closes. Yahoo may close at :30:
     # retain actual price timestamps and count; never invent a quote at the UTC hour.
     bars=prices.loc[prices["price_open_at"].ge(start)&prices["price_close_at"].le(end)].copy()
-    bars["timestamp"]=bars["price_close_at"].dt.ceil("h")
+    bars["timestamp"]=(bars["price_close_at"]-offset).dt.ceil("h")+offset
     bars["price_bar_minutes"]=(bars["price_close_at"]-bars["price_open_at"]).dt.total_seconds()/60
     bar_features=bars.sort_values("price_close_at").groupby("timestamp").agg(
         open=("open","first"),high=("high","max"),low=("low","min"),close=("close","last"),

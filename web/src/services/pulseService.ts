@@ -12,14 +12,14 @@ export type EmpiricalHorizon={
 }
 export type EmpiricalStudy={
  asset:Symbol;data_end:string;dataset:{filtered_ratio:number;filtered_count:number;total_raw_posts:number}
- price_unit:'usd'|'index_base_100';dashboard:ResearchView & {end:ResearchFrame}
+ cost_per_side?:number;price_unit:'usd'|'index_base_100';dashboard:ResearchView & {end:ResearchFrame}
  horizons:Record<'1h'|'4h',EmpiricalHorizon>
 }
 type PublicSnapshot=Omit<EmpiricalStudy,'dashboard'|'price_unit'> & {
  schema_version:'pulse.empirical.v1';data_kind:'huggingface';price_unit:'index_base_100';rows:ResearchFrame[];
- indices:Record<Timeframe,number|null>
+ indices:Record<Timeframe,number|null>;non_regular_bands?:{start:number;end:number}[];market_session?:"REGULAR HOURS"|"AFTER-HOURS"|null
 }
-const isRealAsset=(asset:Symbol)=>asset==='BTC'||asset==='ETH'
+const isRealAsset=(asset:Symbol)=>asset==='BTC'||asset==='ETH'||asset==='NVDA'||asset==='TSLA'
 export {isRealAsset}
 const finite=(n:unknown):n is number=>typeof n==='number'&&Number.isFinite(n)
 function validateStudy(study:EmpiricalStudy,asset:Symbol):EmpiricalStudy {
@@ -40,7 +40,7 @@ export function adaptApi(value:PulseResponse,asset:Symbol):EmpiricalStudy {
    split:h.split,fold_count:h.walk_forward?.folds.length??0,conditional_metrics:h.conditional_metrics,
    forecast:h.forecast.xgboost,backtest:h.backtest
  }])) as unknown as EmpiricalStudy['horizons']
- return validateStudy({asset:value.asset,data_end:value.data_end,price_unit:'usd',
+ return validateStudy({asset:value.asset,data_end:value.data_end,price_unit:'usd',cost_per_side:value.methodology?.total_cost_per_side,
    dataset:value.validation?.dataset as EmpiricalStudy['dataset'],
    dashboard:value.dashboard as EmpiricalStudy['dashboard'],horizons},asset)
 }
@@ -54,11 +54,13 @@ export function adaptPublic(value:PublicSnapshot,asset:Symbol,range:Timeframe):E
  const dashboard:EmpiricalStudy['dashboard']={start,end,rows,quotes:rows.filter(r=>r.price!==null),
    index:value.indices[range],total:null,discarded:null,flagged:null,active:rows.reduce((sum,r)=>sum+r.posts,0),
    bucketMinutes:60,events:[],themes:[],feed_available:false,per_hour_spam_stats_available:false,
-   spam_filter_applied:true,spam_filter_toggle_available:false}
- return validateStudy({asset:value.asset,data_end:value.data_end,price_unit:value.price_unit,dataset:value.dataset,horizons:value.horizons,dashboard},asset)
+   spam_filter_applied:true,spam_filter_toggle_available:false,
+   non_regular_bands:value.non_regular_bands?.map(b=>({start:Math.max(b.start,start),end:Math.min(b.end,endAt)})).filter(b=>b.end>b.start),
+   market_session:value.market_session??undefined}
+ return validateStudy({asset:value.asset,data_end:value.data_end,price_unit:value.price_unit,cost_per_side:value.cost_per_side,dataset:value.dataset,horizons:value.horizons,dashboard},asset)
 }
 /** Local/API deployment first; GitHub Pages has no Python runtime and loads
- * anonymous derived archive snapshots. No synthetic fallback for BTC/ETH. */
+ * anonymous derived archive snapshots. No synthetic fallback for validated BTC/ETH/NVDA/TSLA. */
 export async function loadPulse(asset:Symbol,range:Timeframe,signal?:AbortSignal):Promise<EmpiricalStudy> {
  const options:RequestInit={signal,cache:'no-store'}
  if(!isRealAsset(asset)) throw new Error('No empirical study for this asset')

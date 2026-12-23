@@ -64,7 +64,7 @@ function Timeline({asset,range,data,visible,selected,eventFrame,onClear,indexed=
  eventFrame:Frame|undefined,onClear:()=>void,indexed?:boolean,empirical?:boolean
 }) {
  const {quotes,start,end,events,rows}=data
- const bands=useMemo(()=>nonRegularBands(asset.market,start,end.time),[asset.market,start,end.time])
+ const bands=useMemo(()=>data.non_regular_bands??nonRegularBands(asset.market,start,end.time),[data.non_regular_bands,asset.market,start,end.time])
  const close=quotes.at(-1)?.price, first=quotes[0]?.price
  const move=first!=null&&close!=null&&quotes.length>1?100*(close/first-1):null
  const positives=quotes.flatMap(r=>r.price===null?[]:[r.price]), min=Math.min(...positives), max=Math.max(...positives)
@@ -196,7 +196,7 @@ function App() {
  const target=q?Date.parse(q.target_decision_at):end.time+FORECAST_HOURS[horizon]*HOUR
  const asset=ASSETS[symbol]
  const isCrypto=asset.market==='Crypto'
- const session=empirical?'FROZEN ARCHIVE':marketSession(asset.market,end.time)
+ const session=empirical?(isCrypto?'FROZEN ARCHIVE':archive?.dashboard.market_session??'FROZEN ARCHIVE'):marketSession(asset.market,end.time)
  const asOf=archive?Date.parse(archive.data_end):AS_OF
  const clearFocus=()=>{setSelected(null);selectedFrom.current?.focus()}
  return <><header className="site-header"><div className="nav-shell">

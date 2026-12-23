@@ -1,12 +1,13 @@
 """Publish only anonymous derived research, not raw prices, tweets or OOS rows."""
 from pathlib import Path
 import json
+import argparse
 from api_server import DataStore,slice_output
 
-def export(root=Path("data"),dest=Path("docs/data")):
+def export(root=Path("data"),dest=Path("docs/data"),assets=("BTC","ETH")):
     store=DataStore(root)
     dest.mkdir(parents=True,exist_ok=True)
-    for a in ("BTC","ETH"):
+    for a in assets:
         snap=store.load(a,require_frame=True)
         if snap.payload.get("validation_method")!="expanding_walk_forward":
             raise ValueError("Expected real walk-forward output")
@@ -31,6 +32,12 @@ def export(root=Path("data"),dest=Path("docs/data")):
         data={"schema_version":"pulse.empirical.v1","asset":a,"data_kind":"huggingface",
               "status":"EMPIRICAL STUDY (FROZEN ARCHIVE)","price_unit":"index_base_100",
               "data_end":full["data_end"],"dataset":full["validation"]["dataset"],"indices":indices,
+              "cost_per_side":full["methodology"]["total_cost_per_side"],
+              "non_regular_bands":dash.get("non_regular_bands",[]),"market_session":dash.get("market_session"),
               "rows":rows,"horizons":horizons}
         (dest/f"pulse_real_{a}.json").write_text(json.dumps(data,separators=(",",":"),allow_nan=False)+"\n")
-if __name__=="__main__": export()
+if __name__=="__main__":
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--assets",nargs="+",choices=("BTC","ETH","NVDA","TSLA"),default=("BTC","ETH"))
+    p.add_argument("--root",type=Path,default=Path("data"));p.add_argument("--dest",type=Path,default=Path("docs/data"))
+    a=p.parse_args();export(a.root,a.dest,a.assets)

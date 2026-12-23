@@ -18,7 +18,7 @@ The screen borrows the time-aligned chart hierarchy of [TradingView layouts](htt
 
 ## Web preview
 
-The **Market Pulse** dashboard is an interactive TypeScript/React simulator for BTC, ETH, SOL, NVDA and TSLA. Change the timeframe, combine source and keyword filters, click a catalyst to locate its exact timestamp, or toggle the post filter to recompute sentiment and volume. The catalyst wire uses 18 unique authored posts per asset, and equity charts shade periods outside regular trading hours. **Signal Forecast** shows 1h/4h upside and downside scores, recalculated from the selected window’s sentiment and volume features. These are uncalibrated demo scores, not live forecasts. **Historical research** opens a seven-day lead–lag and strategy simulation. Prices and posts are seeded, not live; simulated returns are not evidence of a trading edge. The [Python research workbench](https://arthurlaw0722.github.io/social-media-sentiment-trading/research.html) still shows the historical BTC aggregate case, synthetic equity experiment and cost toggle.
+The **Market Pulse** dashboard presents calibrated frozen-archive research for BTC, ETH, NVDA and TSLA. Switch assets, timeframes and forecast horizons to explore real aggregated sentiment, an indexed price overlay, and historical out-of-sample strategy performance. The equity overlay follows XNYS regular sessions rather than inventing prices overnight or on weekends. SOL remains an explicitly labelled simulation. Raw social posts, source-level filters and per-hour spam toggles are unavailable in empirical snapshots; the original interactive controls remain available in simulation. These are historical model outputs, not current-market forecasts or trading advice.
 
 For the dashboard source, use `cd web && npm ci && npm run typecheck && npm test && npm run dev`. Run `npm run publish:pages` from `web/` to regenerate the checked-in Pages dashboard assets. Regenerate Python research outputs separately with `python export_web.py`. The interactive CSV research workspace remains Streamlit.
 
@@ -113,7 +113,7 @@ Run the separate [hourly OOS backtest engine](BACKTEST_ENGINE.md) on the NLP Par
 
 ## Research API
 
-[FastAPI setup and endpoints](API_SERVER.md) · [Typed React API client](web/src/api/pulseClient.ts). The service returns time-windowed calibrated research and scores new text using the original NLP model plus a frozen conditional forecast. It is not hosted on GitHub Pages and has not replaced the simulated dashboard.
+[FastAPI setup and endpoints](API_SERVER.md) · [Typed React API client](web/src/api/pulseClient.ts). The service returns time-windowed calibrated research and scores new text using the original NLP model plus a frozen conditional forecast. The static dashboard consumes derived empirical snapshots; local FastAPI can serve the full research artifacts. The Python server itself is not hosted on GitHub Pages.
 
 ## Real historical validation
 
@@ -121,4 +121,14 @@ Run the separate [hourly OOS backtest engine](BACKTEST_ENGINE.md) on the NLP Par
 
 **Completed empirical case:** [BTC & ETH six-month expanding walk-forward validation](VALIDATION_REPORT.md), with sparse-information features, training-only Q90 thresholds, and active/silent conditional results. The original [static 70/30 study](VALIDATION_REPORT_STATIC.md) is preserved. The archive has been inspected before, so the follow-up is retrospective, not independent confirmation. Detailed outputs are generated locally.
 
-**Dashboard now uses empirical BTC/ETH by default.** [Open Market Pulse](https://arthurlaw0722.github.io/social-media-sentiment-trading/) for derived frozen-archive research, an indexed price overlay and full OOS curves. For exact hourly USD quotes use the private data bundle with [local FastAPI](API_SERVER.md). The [execution-friction experiment](VALIDATION_REPORT.md) compares fixed Q90/Q75 hysteresis and minimum holding against the [earlier walk-forward study](VALIDATION_REPORT_WALK_FORWARD_V1.md); no fresh independent alpha is claimed.
+**Dashboard now uses empirical BTC/ETH/NVDA/TSLA by default.** [Open Market Pulse](https://arthurlaw0722.github.io/social-media-sentiment-trading/) for derived frozen-archive research, an indexed price overlay and full OOS curves. For exact hourly USD quotes use the private data bundle with [local FastAPI](API_SERVER.md). The [execution-friction experiment](VALIDATION_REPORT.md) compares fixed Q90/Q75 hysteresis and minimum holding against the [earlier walk-forward study](VALIDATION_REPORT_WALK_FORWARD_V1.md); no fresh independent alpha is claimed.
+
+**US equity study:** [NVDA & TSLA FinBERT walk-forward results](EQUITY_VALIDATION_REPORT.md) · [Equity runner](run_equity_validation.py). Six months of real timestamped equity posts and XNYS-verified Yahoo Finance regular bars; 5 bps per side, 252-session-day Sharpe, exact elapsed-hour targets and overnight sentiment decay. Reproduce using:
+
+```bash
+python -m pip install -r requirements-api.txt
+python run_equity_validation.py --revision 55d170abb5a0103dfcdf528ac0d156b9050b6cdc --months 6 --device cpu
+python export_empirical_dashboard.py --assets NVDA TSLA
+```
+
+Use the matching private archive bundle for exact quotes and model reconstruction. The public snapshots show derived indexed prices, conditional research statistics and normalized OOS curves, not source quotes or individual posts.

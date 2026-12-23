@@ -17,6 +17,8 @@ export type ResearchView = Omit<View, 'end' | 'rows' | 'quotes' | 'total' | 'dis
   per_hour_spam_stats_available: false
   spam_filter_applied: true
   spam_filter_toggle_available: false
+  non_regular_bands?: {start:number;end:number}[]
+  market_session?: "REGULAR HOURS"|"AFTER-HOURS"
 }
 type Attribution = {
   unit: 'calibrated_log_odds'
@@ -74,6 +76,7 @@ type ValidationHorizon = {
 export type PulseResponse = {
   schema_version: 'pulse.quant.v1'; asset: Symbol; data_kind: string
   market_regime: 'CRYPTO'|'US_EQUITIES'; data_end: string
+  methodology?: {total_cost_per_side:number}
   forecast_status: 'historical_as_of_not_live'; primary_model:'xgboost'
   validation_method?: 'expanding_walk_forward'
   window:{timeframe:Timeframe; start:string; end:string; metrics_scope:'full_oos';

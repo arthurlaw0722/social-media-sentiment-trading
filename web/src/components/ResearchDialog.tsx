@@ -52,9 +52,12 @@ export function ResearchDialog({open,onClose,report,symbol,filterSpam,empirical=
 
 
 const dec=(x:number|null|undefined)=>x==null?"—":x.toFixed(4)
-const reportLink="https://github.com/arthurlaw0722/social-media-sentiment-trading/blob/main/VALIDATION_REPORT.md"
+const reportBase="https://github.com/arthurlaw0722/social-media-sentiment-trading/blob/main/"
 function EmpiricalResearch({archive,horizon}:{archive:EmpiricalStudy;horizon:ForecastHorizon}){
  const r=archive.horizons[horizon==="1H"?"1h":"4h"]
+ const equity=archive.asset==="NVDA"||archive.asset==="TSLA"
+ const reportLink=reportBase+(equity?"EQUITY_VALIDATION_REPORT.md":"VALIDATION_REPORT.md")
+ const cost=(archive.cost_per_side??(equity ? .0005 : .0015))*10000
  const full=r.backtest.xgboost_full.metrics,baseline=r.backtest.xgboost_baseline_matched_gate.metrics,benchmark=r.backtest.buy_hold.metrics
  const series=new Map<string,{day:string;full?:number;baseline?:number;buyHold?:number}>()
  for(const [key,values] of [["full",r.backtest.xgboost_full.equity_curve],["baseline",r.backtest.xgboost_baseline_matched_gate.equity_curve],["buyHold",r.backtest.buy_hold.equity_curve]] as const){
@@ -74,7 +77,7 @@ function EmpiricalResearch({archive,horizon}:{archive:EmpiricalStudy;horizon:For
   </section>
   <section className="research-section" aria-label="Net-of-cost equity curves">
    <h3>Net-of-cost equity curves · daily marks</h3>
-   <p>Q90 entry, Q75/silent exit after {horizon} minimum hold; next observed close. 15 bps per side. Both models share the activity gate.</p>
+   <p>Q90 entry, Q75/silent exit after {horizon} minimum hold; next observed close. {cost.toFixed(0)} bps per side. Both models share the activity gate. {equity?"NYSE regular trading hours · FinBERT.":""}</p>
    <div className="research-grid"><div><span>Full model net return</span><strong className={tone(full.total_return_pct)}>{pct(full.total_return_pct/100)}</strong></div><div><span>Price only · same gate</span><strong className={tone(baseline.total_return_pct)}>{pct(baseline.total_return_pct/100)}</strong></div><div><span>Buy &amp; hold net return</span><strong className={tone(benchmark.total_return_pct)}>{pct(benchmark.total_return_pct/100)}</strong></div><div><span>Trades / annualized Sharpe</span><strong>{full.total_trades} / {full.annualized_sharpe?.toFixed(2)??"—"}</strong></div></div>
    <div className="empirical-chart" aria-label="Full study daily normalized equity">
     <ResponsiveContainer width="100%" height={180}><LineChart data={chart} margin={{top:8,right:5,bottom:0,left:0}}><CartesianGrid stroke="#203440" strokeDasharray="3 5"/><XAxis dataKey="day" tick={{fontSize:9,fill:"#93a7b6"}} minTickGap={34} tickFormatter={s=>s.slice(5)}/><YAxis domain={["auto","auto"]} tick={{fontSize:9,fill:"#93a7b6"}} width={45} tickFormatter={v=>Number(v).toFixed(2)}/><Tooltip contentStyle={{background:"#0b1824",border:"1px solid #2a6578",fontSize:11}} formatter={v=>Number(v).toFixed(4)}/><Line type="linear" dataKey="full" name="Full model" stroke="#10b981" dot={false} isAnimationActive={false}/><Line type="linear" dataKey="baseline" name="Matched baseline" stroke="#22d3ee" dot={false} isAnimationActive={false}/><Line type="linear" dataKey="buyHold" name="Buy & hold" stroke="#a6bbca" strokeDasharray="4 3" dot={false} isAnimationActive={false}/></LineChart></ResponsiveContainer>

@@ -32,6 +32,7 @@ SENTIMENT_FEATURES = ["sentiment_index", "sentiment_momentum",
                       "sentiment_polarization", "volume_zscore"]
 COVERAGE_FEATURES = ["hours_since_last_post", "decayed_sentiment", "posts_in_last_3h"]
 WF_SENTIMENT_FEATURES = SENTIMENT_FEATURES + COVERAGE_FEATURES
+EQUITY_SESSION_FEATURES=["session_decayed_sentiment","session_post_count"]
 WF_INITIAL_DAYS, WF_STEP_DAYS, WF_QUANTILE, WF_ACTIVE_MIN = 90, 14, .90, 3
 WF_EXIT_QUANTILE = .75
 FROZEN_ARCHIVE_END = pd.Timestamp("2026-10-21T16:00:00Z")
@@ -40,6 +41,13 @@ PRICE_FEATURES = ["return_1h", "return_2h", "return_4h", "return_24h",
                   "volume_relative_24h"]
 FEE, SLIPPAGE = .001, .0005
 COST = FEE + SLIPPAGE
+EQUITY_FEE,EQUITY_SLIPPAGE=.00025,.00025
+
+def trading_cost(asset):
+    return (FEE,SLIPPAGE) if asset in ASSETS[:3] else (EQUITY_FEE,EQUITY_SLIPPAGE)
+
+def walk_sentiment_features(data):
+    return WF_SENTIMENT_FEATURES + (EQUITY_SESSION_FEATURES if "equity_session_mode" in data and bool(data.equity_session_mode.iloc[0]) else [])
 PROB_THRESHOLD, Z_THRESHOLD = .58, 1.5
 SEED = 42
 MIN_FIT, MIN_CAL, MIN_OOS = 40, 20, 30
@@ -70,7 +78,8 @@ def load_features(path: Path, asset: str) -> pd.DataFrame:
     data = data.set_index("timestamp").sort_index()
     if data.index.hasnans or not data.index.is_unique:
         raise ValueError("Missing or duplicate decision timestamps")
-    if not data.index.equals(pd.date_range(data.index[0], data.index[-1], freq="h")) or not data.index.floor("h").equals(data.index):
+    offset=pd.Timedelta(minutes=30) if "equity_session_mode" in data and bool(data.equity_session_mode.iloc[0]) else pd.Timedelta(0)
+    if not data.index.equals(pd.date_range(data.index[0], data.index[-1], freq="h")) or not (data.index-offset).floor("h").equals(data.index-offset):
         raise ValueError("Expected complete UTC hourly grid, including no-price rows")
     for col in ["close", "volume", *SENTIMENT_FEATURES]:
         data[col] = pd.to_numeric(data[col], errors="raise").astype(float)
@@ -117,6 +126,31 @@ def build_model_features(data: pd.DataFrame) -> pd.DataFrame:
         last_score = ((d.sentiment_index-50)/50).where(observed).ffill()
         d["decayed_sentiment"] = (last_score*np.exp2(-age/4)).fillna(0.)
         d["posts_in_last_3h"] = count.rolling(3,min_periods=1).sum().astype(int)
+    if "equity_session_mode" in d and bool(d.equity_session_mode.iloc[0]):
+        # All UTC post buckets survive closure. Consume only the accumulation
+        # after the previous observed priced decision, through the current
+        # completed decision. Divide by UNdecayed weight so old information
+        # genuinely fades, even if the entire closure has only one post.
+        count=d.post_volume.to_numpy(dtype=float)
+        weight=d.sentiment_weight_sum.to_numpy(dtype=float)
+        weighted=d.sentiment_weighted_score_sum.to_numpy(dtype=float)
+        unweighted=d.sentiment_unweighted_score_sum.to_numpy(dtype=float)
+        weight=np.where(weight>0,weight,count)
+        score=np.where(d.sentiment_weight_sum.to_numpy(dtype=float)>0,weighted,unweighted)
+        accum=np.full(len(d),np.nan); volumes=np.full(len(d),np.nan)
+        previous=-1
+        for i in np.flatnonzero(d.close.notna().to_numpy()):
+            span=slice(previous+1,i+1)
+            decay=np.exp2(-np.arange(i-previous-1,-1,-1)/4.)
+            denominator=weight[span].sum()
+            accum[i]=float((score[span]*decay).sum()/denominator) if denominator>0 else 0.
+            volumes[i]=count[span].sum()
+            # The close-capped final stub is marked at the next :30 after
+            # session end. It may be scored for display but must not consume
+            # post-close posts before the next true regular hourly close.
+            if d.price_close_at.iloc[i]==d.index[i]: previous=i
+        d["session_decayed_sentiment"]=accum
+        d["session_post_count"]=volumes
     return d
 
 
@@ -306,7 +340,10 @@ def simulate(data, start, end, probabilities, asset, *, use_volume_gate=True, bu
     if len(marks) < 2:
         raise ValueError("Backtest requires at least two observed prices")
     if min_hold_hours<0: raise ValueError("Minimum holding period must be nonnegative")
+    fee,slippage=trading_cost(asset); cost=fee+slippage
+    session_mode="equity_session_mode" in data and bool(data.equity_session_mode.iloc[0])
     cash, units, entry_cash, entry_time, entry_signal = 1., 0., None, None, None
+    session_hold=0.
     trades, curve = [], []
     for i, (t, row) in enumerate(marks.iterrows()):
         decision = t - HOUR
@@ -320,16 +357,18 @@ def simulate(data, start, end, probabilities, asset, *, use_volume_gate=True, bu
         else:
             signal = eligible and probability > PROB_THRESHOLD and (not use_volume_gate or z > Z_THRESHOLD)
         terminal = i == len(marks)-1
-        held = float((actual-entry_time)/HOUR) if units else 0.
+        if units and session_mode:
+            session_hold+=float(row.price_bar_minutes)/60
+        held=session_hold if units and session_mode else float((actual-entry_time)/HOUR) if units else 0.
         if units and exit_positions is not None and not buy_hold:
             # An exit signal cannot break the minimum hold. The overall final
             # close is the sole mandatory liquidation exception.
-            exit_signal = not eligible or bool(exit_positions.get(decision, True))
+            exit_signal = (eligible and bool(exit_positions.get(decision, True))) if session_mode else (not eligible or bool(exit_positions.get(decision, True)))
             wanted = not terminal and (held < min_hold_hours or not exit_signal)
         else:
             wanted = bool((buy_hold or signal) and not terminal)
         if units and not wanted:
-            cash = units * price * (1 - COST)
+            cash = units * price * (1 - cost)
             trades.append({"entry_at": iso(entry_time), "exit_at": iso(actual),
                            "signal_at": iso(entry_signal) if entry_signal is not None else None,
                            "net_return": float(cash / entry_cash - 1),
@@ -338,13 +377,14 @@ def simulate(data, start, end, probabilities, asset, *, use_volume_gate=True, bu
         elif not units and wanted:
             entry_cash, entry_time = cash, actual
             entry_signal = None if buy_hold else decision
-            units = cash * (1 - COST) / price
+            units = cash * (1 - cost) / price
             cash = 0.
+            session_hold=0.
         curve.append({"timestamp": iso(actual), "decision_at": iso(t),
                       "equity": float(cash + units * price), "position": int(units > 0)})
     metrics=equity_metrics(curve,trades,asset)
     # Same exact fills ignoring the fees/slippage, not a different backtest.
-    gross=float(np.prod([(1+t["net_return"])/(1-COST)**2 for t in trades])-1)*100
+    gross=float(np.prod([(1+t["net_return"])/(1-cost)**2 for t in trades])-1)*100
     metrics.update({"same_fills_gross_return_pct":gross,"cost_drag_pct_points":gross-metrics["total_return_pct"],
                     "mean_hold_hours":float(np.mean([t["hold_hours"] for t in trades])) if trades else None})
     return {"metrics": metrics, "equity_curve": curve, "trades": trades}
@@ -462,7 +502,7 @@ def walk_forward_partitions(rows, cutoff):
     fit = history.iloc[:a].loc[lambda x:x.label_end<cal_start]
     cal = history.iloc[a:b].loc[lambda x:x.label_end<policy_start]
     policy = history.iloc[b:]
-    for name,part,minimum in (("fit",fit,MIN_FIT),("calibration",cal,MIN_CAL),("policy",policy,MIN_CAL)):
+    for name,part,minimum in (("fit",fit,MIN_FIT),("calibration",cal,12 if "equity_session_mode" in history and bool(history.equity_session_mode.iloc[0]) else MIN_CAL),("policy",policy,12 if "equity_session_mode" in history and bool(history.equity_session_mode.iloc[0]) else MIN_CAL)):
         if len(part)<minimum or (name!="policy" and part.target.nunique()!=2):
             raise ValueError(f"Walk-forward {name} slice too small or single-class at {cutoff}")
     return fit,cal,policy,n
@@ -501,7 +541,8 @@ def run_walk_forward_horizon(data,asset,hours,*,holdout_start=None):
     if start>=end or len(rows.loc[rows.index>=start])<MIN_OOS:
         raise ValueError("Need more than 90 days plus sufficient subsequent labelled data for walk-forward")
     models=("logistic","xgboost")
-    variants=(("price_only",PRICE_FEATURES),("price_sentiment",PRICE_FEATURES+WF_SENTIMENT_FEATURES))
+    sentiment_columns=walk_sentiment_features(data)
+    variants=(("price_only",PRICE_FEATURES),("price_sentiment",PRICE_FEATURES+sentiment_columns))
     keys=[f"{name}_{version}" for name in models for version,_ in variants]
     parts={k:[] for k in keys}; threshold_parts={k:[] for k in keys}; exit_parts={k:[] for k in keys}
     fold_parts=[]; prior_parts=[]; records=[]; forecasts={}
@@ -514,7 +555,7 @@ def run_walk_forward_horizon(data,asset,hours,*,holdout_start=None):
             cutoff=stop
             continue
         fit,cal,policy,n=walk_forward_partitions(rows,cutoff)
-        if not fit[WF_SENTIMENT_FEATURES].notna().any().all():
+        if not fit[sentiment_columns].notna().any().all():
             raise ValueError("Missing sentiment features in the pre-fold fit slice")
         fold_id=len(records)+1
         fold_oos=rows.loc[(rows.index>=cutoff)&(rows.index<stop)]
@@ -629,6 +670,7 @@ def run(path, asset, mode="walk_forward", *, holdout_start=None):
         raise ValueError("Manifest asset disagrees with Parquet")
     with path.open("rb") as handle:
         digest = hashlib.file_digest(handle, "sha256").hexdigest()
+    fee,slippage=trading_cost(asset)
     output = {"schema_version": "pulse.quant.v1", "asset": asset,
               "market_regime": "CRYPTO" if asset in ASSETS[:3] else "US_EQUITIES",
               "data_kind": provenance, "data_sha256": digest,
@@ -637,7 +679,7 @@ def run(path, asset, mode="walk_forward", *, holdout_start=None):
               "forecast_status": "historical_as_of_not_live", "primary_model": "xgboost",
               "price_reference": {"exact_close_rows": int(data.price_close_at.eq(data.index.to_series()).sum()),
                                   "observed_close_rows": int(data.close.notna().sum())},
-              "methodology": {"fee_per_side": FEE, "slippage_per_side": SLIPPAGE, "total_cost_per_side": COST,
+              "methodology": {"fee_per_side": fee, "slippage_per_side": slippage, "total_cost_per_side": fee+slippage,
                               "upside_threshold": PROB_THRESHOLD, "volume_zscore_threshold": Z_THRESHOLD,
                               "execution": "next_hour_observed_close; missing_signal_flat; forced_terminal_exit",
                               "annualization": "daily_returns_365_crypto_252_equity; zero_risk_free",
@@ -651,11 +693,13 @@ def run(path, asset, mode="walk_forward", *, holdout_start=None):
     if mode=="walk_forward":
         output["validation_method"]="expanding_walk_forward"
         output["methodology"].update({"upside_threshold":None,"volume_zscore_threshold":None,
-                                      "sentiment_features":WF_SENTIMENT_FEATURES,
+                                      "sentiment_features":walk_sentiment_features(data),
                                       "calibration":"independent_chronological_fit_calibration_and_policy",
                                       "entry_rule":"fold_training_Q90_strictly_above_and_posts_last_3h_gte_3",
                                       "exit_rule":"fold_training_Q75_strictly_below_or_social_silent_after_horizon_min_hold",
                                       "initial_training_days":WF_INITIAL_DAYS,"refit_every_days":WF_STEP_DAYS})
+    if "equity_session_mode" in data and bool(data.equity_session_mode.iloc[0]):
+        output["methodology"]["execution"]="next_hour_observed_close; hold_through_closure_until_fresh_signal; min_hold_regular_trading_hours; forced_terminal_exit"
     if holdout_start is not None:
         output["fresh_holdout"]={"start":iso(holdout_start),"end":iso(data.index[-1]),"protocol":"locked_expanding_walk_forward_v1"}
         for horizon in output["horizons"].values():
