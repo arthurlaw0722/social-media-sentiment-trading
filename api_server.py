@@ -28,6 +28,7 @@ import nlp_pipeline as nlp
 from backtest_engine import (
     ASSETS, HOUR, HORIZONS, PRICE_FEATURES, SENTIMENT_FEATURES, build_model_features,
     chronological_split, finite, fit_model, forecast_window, iso, labelled, load_features,
+    WF_SENTIMENT_FEATURES, COVERAGE_FEATURES, walk_forward_partitions, fold_model,
 )
 
 LOG = logging.getLogger(__name__)
@@ -163,9 +164,15 @@ class DataStore:
             latest = frame.loc[frame.close.notna()].iloc[[-1]]
             try:
                 for h in HORIZONS:
-                    fit, cal, _ = chronological_split(labelled(frame, h))
-                    model = fit_model("xgboost", PRICE_FEATURES + SENTIMENT_FEATURES, fit, cal)
                     recorded = snapshot.payload["horizons"][f"{h}h"]["forecast"]["xgboost"]
+                    if snapshot.payload.get("validation_method")=="expanding_walk_forward":
+                        fit,cal,policy,_=walk_forward_partitions(labelled(frame,h),pd.Timestamp(recorded["trained_before"]))
+                        model,threshold=fold_model("xgboost",PRICE_FEATURES+WF_SENTIMENT_FEATURES,fit,cal,policy)
+                        if not np.isclose(threshold,recorded["policy_threshold"],atol=1e-6,rtol=0):
+                            raise ValueError("Reconstructed fold threshold differs")
+                    else:
+                        fit, cal, _ = chronological_split(labelled(frame, h))
+                        model = fit_model("xgboost", PRICE_FEATURES + SENTIMENT_FEATURES, fit, cal)
                     if not np.isclose(model.predict(latest)[0], recorded["upside_probability"], atol=1e-6, rtol=0):
                         raise ValueError("Reconstructed probability differs from exported model")
                     if iso(latest.index[0]) != recorded["as_of"]:
@@ -255,6 +262,8 @@ def scenario_row(frame, score, manifest):
     result = history.iloc[[-1]].copy()
     result.loc[t, SENTIMENT_FEATURES] = [index, index-ema, polarization, z]
     result.loc[t, "post_volume"] = n+1
+    if all(c in result for c in COVERAGE_FEATURES):
+        result.loc[t, COVERAGE_FEATURES] = [0.,index/50-1,int(history.post_volume.iloc[-3:].sum())+1]
     return result
 
 
@@ -370,7 +379,7 @@ def create_app(data_dir=None, *, allow_synthetic=False, origins=None, nlp_servic
                     "snapshot_as_of":iso(as_of),"reference_price_at":iso(reference),
                     "reference_price":float(row.close.iloc[0]),
                     "snapshot_age_seconds":max(0.,(now-reference).total_seconds()),
-                    "updated_features":{key:finite(row[key].iloc[0]) for key in SENTIMENT_FEATURES},
+                    "updated_features":{key:finite(row[key].iloc[0]) for key in (WF_SENTIMENT_FEATURES if snapshot.payload.get("validation_method")=="expanding_walk_forward" else SENTIMENT_FEATURES)},
                     "forecasts":forecasts}
         finally:
             slots.release()

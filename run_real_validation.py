@@ -290,6 +290,42 @@ def regime_breakdown(frame,horizon):
             "training_week_count":n_weeks,"training_median_weekly_volatility":cutoff,"regimes":trade_table}
 
 
+def conditional_loss_test(preds,method,active):
+    """Paired count-weighted conditional log-loss lift, calendar-day blocks.
+
+    Include zero-active days in the resampling frame so sparse hours are not
+    artificially adjacent; test the difference of losses on identical rows.
+    """
+    times=pd.to_datetime(preds.timestamp,utc=True).dt.floor("D")
+    mask=preds.active_social.eq(active).to_numpy()
+    y=preds.target.to_numpy()
+    diff=logloss_per_row(y,preds[f"{method}_price_only"])-logloss_per_row(y,preds[f"{method}_price_sentiment"])
+    days=pd.date_range(times.min(),times.max(),freq="D")
+    paired=pd.DataFrame({"loss":np.where(mask,diff,0.),"count":mask.astype(int)},index=times).groupby(level=0).sum().reindex(days,fill_value=0)
+    count=paired["count"].to_numpy(); total=paired["loss"].to_numpy()
+    n=len(days); observed=int((count>0).sum()); points=int(count.sum())
+    mean=float(total.sum()/points) if points else None
+    result={"n_days":n,"observed_days":observed,"n_predictions":points,"block_days":BLOCK_DAYS,
+            "mean_improvement":mean,"p_value":None,"ci95":None,"repetitions":BOOTSTRAPS}
+    if n<4*BLOCK_DAYS or observed<4*BLOCK_DAYS or points<30:
+        return result
+    if np.ptp(total[count>0]/count[count>0]) <= 1e-15:
+        result["p_value"]=1.0 if mean<=0 else None
+        result["ci95"]=[mean,mean]
+        return result
+    rng=np.random.default_rng(quant.SEED)
+    starts=rng.integers(0,n,size=(BOOTSTRAPS,math.ceil(n/BLOCK_DAYS)))
+    ix=((starts[:,:,None]+np.arange(BLOCK_DAYS))%n).reshape(BOOTSTRAPS,-1)[:,:n]
+    counts=count[ix].sum(axis=1)
+    sums=total[ix].sum(axis=1)
+    ratios=sums[counts>0]/counts[counts>0]
+    if len(ratios)<BOOTSTRAPS*.95:
+        return result
+    result["p_value"]=float((1+np.count_nonzero(ratios-mean>=mean))/(len(ratios)+1))
+    result["ci95"]=np.quantile(ratios,[.025,.975]).tolist()
+    return result
+
+
 def assess(frame,output,dataset_stats):
     validation={"dataset":dataset_stats,"horizons":{}}
     for h,result in output["horizons"].items():
@@ -310,6 +346,10 @@ def assess(frame,output,dataset_stats):
             evidence[method]={"predictive_log_loss_improvement":block_test(paired),
                               "economic_net_daily_return_improvement":block_test(full-base)}
         validation["horizons"][h]={"paired_tests":evidence,"regime_breakdown":regime_breakdown(frame,result)}
+        if "active_social" in preds:
+            validation["horizons"][h]["conditional_paired_tests"]={
+                label:{method:conditional_loss_test(preds,method,active) for method in ("logistic","xgboost")}
+                for label,active in (("active",True),("silent",False))}
     output["validation"]=validation
     return output
 
@@ -319,13 +359,14 @@ def fmt(x,n=4):
 
 
 def render_report(outputs,source):
-    lines=["# BTC & ETH | Real historical sentiment validation","",
+    walk=all(o.get("validation_method")=="expanding_walk_forward" for o in outputs.values())
+    lines=["# BTC & ETH | "+("Expanding walk-forward sentiment validation" if walk else "Real historical sentiment validation"),"",
            f"**Archive:** [{source['dataset']}](https://huggingface.co/datasets/{source['dataset']}) · revision `{source['revision']}`.",
            "Real archived posts and Binance spot 1h BTC/USDT and ETH/USDT prices. No synthetic fallback.","",
            "## Research contract","",
-           "Per horizon: chronological 70% training (purged fit and trailing calibration) / 30% untouched OOS. Model A uses only market data; Model B adds four sentiment features. XGBoost depth 3 is predeclared primary; logistic is a robustness check. No thresholds chosen using this holdout. CryptoBERT's pretrained weights are frozen; this is not a validation of NLP label accuracy.","",
-           "Probabilities are evaluated on common OOS timestamps. Economic test compares full model versus price-only under the same social-volume gate, isolating the additional model features; pure price-only and buy & hold are listed separately. Long/flat signals execute at the next observed hourly close, 15 bps per entry and exit. Winning trades are net of costs.","",
-           "One-sided paired circular-block bootstrap (7 UTC days, 4,999 draws, centred under H0) tests positive improvement in daily log-loss and net daily return separately. Holm correction across the eight asset × horizon × model comparisons per outcome. A single historical holdout is not proof of persistent alpha. A non-significant result does not establish that no edge exists.","",
+           ("First 90 calendar days for training; expanding refit every 14 days. Within each fold, chronological 70/15/15 fit/calibration/policy partitions with label purges at each boundary. Model A uses market data only; Model B adds sentiment, post age, 4-hour half-life decay toward zero, and trailing 3h clean post count. XGBoost is primary; logistic is a robustness check. **This archive was inspected in the earlier static study; these are retrospective walk-forward results, not a fresh untouched experiment.** Freeze this design and test on later independent data." if walk else "Per horizon: chronological 70% training (purged fit and trailing calibration) / 30% OOS. Model A uses market data only; B adds four sentiment features. XGBoost is primary. CryptoBERT weights are frozen."),"",
+           ("Each model uses its own 90th-percentile probability computed on the independent trailing policy slice of that fold, strictly before OOS; enter above that threshold and, for B and matched-gate A, require ≥3 clean posts in the latest three hourly buckets. No guaranteed trades and no retrospective threshold fitting. Carry positions between folds, execute next observed hourly close, 15 bps per side, liquidate only at the overall end. Active = ≥3 posts/3h; silent/low = fewer (not necessarily zero). Age is in completed hourly buckets; an observed bucket resets age to zero. Before any observation, decay is neutral and age missing." if walk else "Probabilities are compared on common OOS timestamps. Strategy executes at the next hour with 15 bps per side."),"",
+           "One-sided paired circular-block bootstrap (7 UTC days, 4,999 draws, centred under H0) tests positive improvement in daily log-loss and net daily return separately. Holm correction across the eight asset × horizon × model comparisons per outcome. A retrospective study is not proof of persistent alpha. A non-significant result does not establish that no edge exists. Conditional paired log-loss uses count-weighted calendar-day block resampling retaining empty days, with a separate Holm family of 16 stratum/model/horizon/asset comparisons; fewer than 28 observed days or 30 labels is untestable. Conditional AUC and IC remain descriptive.","",
            "Volatility regimes are assigned from the **previous** completed UTC week; threshold is the median completed training-week realized volatility, not a full-sample cutoff. No trades are changed by regime grouping. Regime returns compound only days in that group; they are descriptive counterfactual subsets, not separate deployable strategies.","",
            "The archive samples selected social accounts; hours without observed posts are not evidence of market-wide silence. Publication/collection/edit availability proxies and contemporaneous influence metadata are imperfect. Results reflect this archive and selected period only. Missing stats are shown as —.",""]
     for asset,o in outputs.items():
@@ -338,13 +379,27 @@ def render_report(outputs,source):
         for h,report in o["horizons"].items():
             extra=o["validation"]["horizons"][h]
             split=report["split"]
-            lines += [f"### Horizon {h}","",f"OOS {split['oos_start']} → {split['oos_market_end']}; {split['oos_n']:,} labels; {split['fit_n']:,} fit / {split['calibration_n']:,} calibration / {split['purged_n']} purged.","",
+            lines += [f"### Horizon {h}","",f"OOS {split['oos_start']} → {split['oos_market_end']}; {split['oos_n']:,} labels; {split['fit_n']:,} fit / {split['calibration_n']:,} calibration / {split['purged_n']} purged"+(" (first fold)." if walk else "."),"",
                       "| Model | ROC-AUC ↑ | Log-loss ↓ | Brier ↓ | Spearman IC ↑ |",
                       "|---|---:|---:|---:|---:|"]
             for method in ("logistic","xgboost"):
                 for suffix,label in (("price_only","A · Price only"),("price_sentiment","B · Price + sentiment")):
                     m=report["metrics"][f"{method}_{suffix}"]
                     lines.append(f"| {method} {label} | {fmt(m['roc_auc'])} | {fmt(m['log_loss'])} | {fmt(m['brier_score'])} | {fmt(m['ic'])} |")
+            if "conditional_metrics" in report:
+                lines += ["","#### Conditional OOS by social attention","",
+                          "| Social regime | Labels | Model | A AUC | B AUC | A Log-loss | B Log-loss | A IC | B IC | Conditional Holm p (log-loss) |",
+                          "|---|---:|---|---:|---:|---:|---:|---:|---:|---:|"]
+                for label,g in report["conditional_metrics"].items():
+                    for method in ("xgboost","logistic"):
+                        a=g["metrics"][f"{method}_price_only"] or {}; b=g["metrics"][f"{method}_price_sentiment"] or {}
+                        test=extra.get("conditional_paired_tests",{}).get(label,{}).get(method,{})
+                        lines.append(f"| {label} | {g['n']} | {method} | {fmt(a.get('roc_auc'))} | {fmt(b.get('roc_auc'))} | {fmt(a.get('log_loss'))} | {fmt(b.get('log_loss'))} | {fmt(a.get('ic'))} | {fmt(b.get('ic'))} | {fmt(test.get('holm_p_value'))} |")
+                lines += ["","#### Walk-forward threshold audit","",
+                          "| Fold first decision UTC | Fit / Cal / Policy | OOS labels | XGB A Q90 | XGB B Q90 |",
+                          "|---|---:|---:|---:|---:|"]
+                for f in report["walk_forward"]["folds"]:
+                    lines.append(f"| {f['decision_start']} | {f['fit_n']} / {f['calibration_n']} / {f['policy_n']} | {f['oos_n']} | {fmt(f['thresholds']['xgboost_price_only'])} | {fmt(f['thresholds']['xgboost_price_sentiment'])} |")
             lines += ["","| Model pair (B vs A) | Log-loss improvement/day | raw p | Holm p | Net daily return lift (bp) | raw p | Holm p |","|---|---:|---:|---:|---:|---:|---:|"]
             for method,e in extra["paired_tests"].items():
                 p=e["predictive_log_loss_improvement"]; r=e["economic_net_daily_return_improvement"]
@@ -376,7 +431,7 @@ def render_report(outputs,source):
         evidence=(p["holm_p_value"] is not None and p["holm_p_value"]<.05 and p["mean_improvement"]>0
                   and a["holm_p_value"] is not None and a["holm_p_value"]<.05 and a["mean_improvement"]>0
                   and r["evidence"]["net_return_delta_vs_matched_gate_pct_points"]>0)
-        lines += [f"- **{asset}, primary 1h XGBoost:** " + ("positive predictive and economic evidence in this holdout; replicate before deployment." if evidence else "no joint statistical evidence of incremental predictive and economic alpha in this holdout."),
+        lines += [f"- **{asset}, primary 1h XGBoost:** " + ("positive predictive and economic evidence in this retrospective run; replicate on new data before deployment." if evidence else "no joint statistical evidence of incremental predictive and economic alpha in this run."),
                   f"  AUC change {fmt(r['evidence']['auc_delta'])}; net return lift vs matched-gate baseline {fmt(r['evidence']['net_return_delta_vs_matched_gate_pct_points'],2)} pp, vs buy & hold {fmt(r['evidence']['net_return_delta_vs_buy_hold_pct_points'],2)} pp."]
     lines += ["","Data source licence and provider terms apply; no identifiable raw posts are redistributed. Forecasts are historical as-of predictions. Run a fresh frozen holdout before iterative tuning."]
     return "\n".join(lines)+"\n"
@@ -443,7 +498,7 @@ def main(argv=None):
             if cohort is not None and current!=cohort:
                 raise ValueError("Cached BTC/ETH cohorts do not match")
             cohort,source=current,meta
-            outputs[asset]=assess(frame,quant.run(path,asset),manifest["filter"])
+            outputs[asset]=assess(frame,quant.run(path,asset,mode="walk_forward"),manifest["filter"])
             LOG.info("%s: reused frozen features and reran OOS validation",asset)
     else:
         import torch
@@ -455,12 +510,16 @@ def main(argv=None):
             path=root/f"processed_features_{asset}.parquet"
             tmp=path.with_suffix(".parquet.tmp"); frame.to_parquet(tmp,index=False); os.replace(tmp,path)
             quant.write_json(manifest,path.with_suffix(".json"))
-            output=quant.run(path,asset)
+            output=quant.run(path,asset,mode="walk_forward")
             outputs[asset]=assess(frame.set_index("timestamp"),output,stats)
             LOG.info("%s: strict 1h and 4h OOS evaluation complete",asset)
     # Correct the pre-declared family across both assets and horizons separately for each outcome.
     for outcome in ("predictive_log_loss_improvement","economic_net_daily_return_improvement"):
         holm_adjust([entry[outcome] for o in outputs.values() for h in o["validation"]["horizons"].values() for entry in h["paired_tests"].values()])
+    conditional_tests=[t for o in outputs.values() for h in o["validation"]["horizons"].values()
+                       for g in h.get("conditional_paired_tests",{}).values() for t in g.values()]
+    if conditional_tests:
+        holm_adjust(conditional_tests)
     validator=Draft202012Validator(json.loads(Path(__file__).with_name("pulse_output.schema.json").read_text()),format_checker=FormatChecker())
     for asset,output in outputs.items():
         validator.validate(output)

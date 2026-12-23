@@ -63,3 +63,5 @@ python -m pytest tests/test_api_server.py tests/test_backtest_engine.py tests/te
 ```
 
 HTTP tests use synthetic fixtures with injected NLP scores to validate routing and math (not financial performance); they test CORS, time windows, JSON schema, both market regimes, exact weighted update, immutable history, model caching, missing artifacts, and invalid text. FastAPI interactive OpenAPI documentation is at `http://127.0.0.1:8000/docs`.
+
+Walk-forward artifacts retain `pulse.quant.v1` and optional conditional/fold fields; legacy static artifacts remain readable. On POST, the API reconstructs the final scheduled fold from its saved cutoff, verifies the probability and Q90, and updates the sparse sentiment features when injecting a hypothetical unit-weight post. All OOS aggregate and conditional metrics remain full-study metrics even when display arrays are sliced.

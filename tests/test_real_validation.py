@@ -65,7 +65,7 @@ def test_real_report_schema(tmp_path):
     data=fixture("BTC",2400)
     data.to_parquet(path)
     path.with_suffix(".json").write_text(json.dumps({"asset":"BTC","classifier":{"revision":"test"}}))
-    out=q.run(path,"BTC")
+    out=q.run(path,"BTC",mode="static")
     dataset={"market_start":"fixture","market_end":"fixture","first_post_available":"fixture",
              "last_post_available":"fixture","total_raw_posts":100,"filtered_count":1,"filtered_ratio":.01,
              "clean_posts":99,"valid_price_buckets":2400,"hourly_buckets":2400,

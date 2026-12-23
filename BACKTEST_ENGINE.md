@@ -14,7 +14,17 @@ python backtest_engine.py --asset NVDA --input exports/processed_features_NVDA.p
 
 With no explicit input it reads `exports/processed_features_ASSET.parquet` and writes `exports/pulse_output_ASSET.json` (or specify `--output-dir`). Both model families, both ablations and both horizons run in one invocation. Provide several months of continuous data including the first seven days of volume-feature warm-up, especially for equities. Exact four-hour equity labels are sparse. Insufficient training/calibration/test rows or single-class fit/calibration is an explicit error, not a synthetic fallback. Data licensed for research must remain in permitted environments.
 
-## What is being tested?
+## Default: expanding walk-forward
+
+The CLI and Python `run()` now default to the walk-forward method. For comparison with older short samples and the frozen [static study](VALIDATION_REPORT_STATIC.md), the following original method remains available with `--mode static` or `run(path, asset, mode="static")`.
+
+- First 90 calendar days, expanding refit every 14 calendar days, final partial block included. For each 1h/4h task, only outcomes strictly before the refit cutoff enter training. Split the known labels chronologically 70% fit / 15% calibration / 15% policy, purging overlapping outcomes at each partition boundary. Fit scalers, imputation and model only on fit; calibrate on calibration; set each model's Q90 probability from the separate trailing policy slice. No test data determines the policy.
+- `hours_since_last_post` is elapsed completed-hour time since last observed clean post bucket. `decayed_sentiment = last_observed_score * 2^(-age/4)`, where score = (sentiment_index-50)/50; before any observation neutral 0 and missing age. `posts_in_last_3h` is the sum of cleaned counts in the three latest completed buckets. No future fill or exact post timestamps invented.
+- Both model variants share OOS decision timestamps. Evaluate pooled all hours, active (≥3 clean posts/3h) and silent/low (<3). Thresholds are strictly exceeded, not forced trade counts. For full model and matched-gate baseline, require active; pure price-only comparator does not use the gate. Positions carry across folds, use next observed close, and liquidate once at the end; every entry/exit costs 15 bps.
+- The v1 JSON schema accepts old static artifacts and optional new `walk_forward`, `conditional_metrics`, forecast policy threshold/refit timestamp, and OOS fold/coverage fields. Static threshold and train-fraction fields are null in walk-forward mode because a single number would misrepresent the method. `split` summarizes the initial fit/calibration partition, while fold metadata records all later partitions and thresholds.
+- Earlier static results were already viewed, so the current historical reanalysis is exploratory even though each new fold is chronologically held out; validate a later independent dataset before claiming incremental alpha.
+
+## Legacy static 70/30 method
 
 For each 1h and 4h horizon, positive direction means `close[t+h] > close[t]`; equality is class 0. The target requires a valid endpoint at precisely the specified elapsed time (no filling a missing candle with Friday/Monday). Timestamped equity source closes can be :30 and are assigned to the next UTC decision boundary. The target is then measured from the actual source-close price to its matching source-close price h hours later, with the future observation strictly after the decision. The reference time is exported so this is not represented as an exact UTC-hour close. Use finer price bars if an exact UTC-hour target is essential.
 

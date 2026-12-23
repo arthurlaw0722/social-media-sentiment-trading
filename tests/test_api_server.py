@@ -23,7 +23,7 @@ def artifacts(tmp_path_factory):
             "asset":asset,"classifier":{"model":"ElKulako/cryptobert" if asset=="BTC" else "ProsusAI/finbert",
                                       "revision":"test-revision","point_in_time_weighted_posts":0},
         }))
-        write_json(run(path,asset),root/f"pulse_output_{asset}.json")
+        write_json(run(path,asset,mode="static"),root/f"pulse_output_{asset}.json")
     return root
 
 

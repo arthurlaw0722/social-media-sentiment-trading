@@ -30,6 +30,9 @@ ASSETS = ("BTC", "ETH", "SOL", "NVDA", "TSLA")
 HORIZONS = (1, 4)
 SENTIMENT_FEATURES = ["sentiment_index", "sentiment_momentum",
                       "sentiment_polarization", "volume_zscore"]
+COVERAGE_FEATURES = ["hours_since_last_post", "decayed_sentiment", "posts_in_last_3h"]
+WF_SENTIMENT_FEATURES = SENTIMENT_FEATURES + COVERAGE_FEATURES
+WF_INITIAL_DAYS, WF_STEP_DAYS, WF_QUANTILE, WF_ACTIVE_MIN = 90, 14, .90, 3
 PRICE_FEATURES = ["return_1h", "return_2h", "return_4h", "return_24h",
                   "volatility_6h", "volatility_24h", "log_volume",
                   "volume_relative_24h"]
@@ -97,6 +100,21 @@ def build_model_features(data: pd.DataFrame) -> pd.DataFrame:
     d["log_volume"] = np.log1p(d.volume)
     prior = d.volume.shift(1).rolling(24, min_periods=3).mean()
     d["volume_relative_24h"] = d.volume / prior.where(prior > 0) - 1
+    if "post_volume" in d:
+        count = pd.to_numeric(d.post_volume,errors="raise")
+        if count.isna().any() or (count<0).any() or (count%1!=0).any():
+            raise ValueError("post_volume must be a nonnegative integral hourly count")
+        observed = count.gt(0) & d.sentiment_index.notna()
+        clock = d.index.to_series()
+        last = clock.where(observed).ffill()
+        age = (clock-last).dt.total_seconds()/3600
+        # Hourly archive timestamps give an hour-boundary age, never an
+        # invented exact publication time. Before first observation: age null,
+        # decayed index neutral. A new observed bucket resets the clock.
+        d["hours_since_last_post"] = age
+        last_score = ((d.sentiment_index-50)/50).where(observed).ffill()
+        d["decayed_sentiment"] = (last_score*np.exp2(-age/4)).fillna(0.)
+        d["posts_in_last_3h"] = count.rolling(3,min_periods=1).sum().astype(int)
     return d
 
 
@@ -275,7 +293,7 @@ def equity_metrics(curve, trades, asset):
             "daily_observations": len(daily)}
 
 
-def simulate(data, start, end, probabilities, asset, *, use_volume_gate=True, buy_hold=False):
+def simulate(data, start, end, probabilities, asset, *, use_volume_gate=True, buy_hold=False, desired_positions=None):
     """Long/flat, decision at t, execution at close of grid t+1 strictly after t.
 
     Missing prior-hour signal exits at next observed close; never fabricate
@@ -294,8 +312,11 @@ def simulate(data, start, end, probabilities, asset, *, use_volume_gate=True, bu
         eligible = (decision >= start and actual > decision and decision in probabilities.index)
         probability = float(probabilities.loc[decision]) if eligible else np.nan
         z = float(data.loc[decision, "volume_zscore"]) if eligible else np.nan
-        wanted = bool((buy_hold or (eligible and probability > PROB_THRESHOLD
-                                    and (not use_volume_gate or z > Z_THRESHOLD))) and i < len(marks)-1)
+        if desired_positions is not None:
+            signal = eligible and bool(desired_positions.get(decision, False))
+        else:
+            signal = eligible and probability > PROB_THRESHOLD and (not use_volume_gate or z > Z_THRESHOLD)
+        wanted = bool((buy_hold or signal) and i < len(marks)-1)
         if units and not wanted:
             cash = units * price * (1 - COST)
             trades.append({"entry_at": iso(entry_time), "exit_at": iso(actual),
@@ -413,10 +434,148 @@ def run_horizon(data, asset, hours):
                                 for t,row in oos.iterrows()]}
 
 
+def walk_forward_partitions(rows, cutoff):
+    """Fit, calibration, policy quantile: three disjoint strictly past slices."""
+    history = rows.loc[(rows.index < cutoff) & (rows.label_end < cutoff)]
+    n = len(history)
+    a,b = int(n*.70),int(n*.85)
+    if a==0 or b<=a or b>=n:
+        raise ValueError("Insufficient pre-fold labelled training observations")
+    cal_start,policy_start = history.index[a],history.index[b]
+    fit = history.iloc[:a].loc[lambda x:x.label_end<cal_start]
+    cal = history.iloc[a:b].loc[lambda x:x.label_end<policy_start]
+    policy = history.iloc[b:]
+    for name,part,minimum in (("fit",fit,MIN_FIT),("calibration",cal,MIN_CAL),("policy",policy,MIN_CAL)):
+        if len(part)<minimum or (name!="policy" and part.target.nunique()!=2):
+            raise ValueError(f"Walk-forward {name} slice too small or single-class at {cutoff}")
+    return fit,cal,policy,n
+
+
+def fold_model(name, columns, fit, cal, policy):
+    model=fit_model(name,columns,fit,cal)
+    threshold=float(np.quantile(model.predict(policy),WF_QUANTILE))
+    return model,threshold
+
+
+def conditional_eval(oos, signals):
+    active=oos.posts_in_last_3h.ge(WF_ACTIVE_MIN)
+    out={}
+    for name,mask in (("all",pd.Series(True,index=oos.index)),("active",active),("silent",~active)):
+        part=oos.loc[mask]
+        out[name]={"n":len(part),"metrics":{k:evaluate(part,s.loc[part.index].to_numpy()) if len(part) else None
+                                                  for k,s in signals.items()}}
+    return out
+
+
+def run_walk_forward_horizon(data,asset,hours):
+    """90 calendar days then refit every 14 calendar days on expanding history."""
+    if not set(COVERAGE_FEATURES).issubset(data):
+        raise ValueError("Walk-forward requires completed hourly post_volume")
+    rows=labelled(data,hours)
+    start=data.index[0]+pd.Timedelta(days=WF_INITIAL_DAYS)
+    end=data.loc[data.close.notna()].index[-1]
+    if start>=end or len(rows.loc[rows.index>=start])<MIN_OOS:
+        raise ValueError("Need more than 90 days plus sufficient subsequent labelled data for walk-forward")
+    models=("logistic","xgboost")
+    variants=(("price_only",PRICE_FEATURES),("price_sentiment",PRICE_FEATURES+WF_SENTIMENT_FEATURES))
+    keys=[f"{name}_{version}" for name in models for version,_ in variants]
+    parts={k:[] for k in keys}; threshold_parts={k:[] for k in keys}
+    fold_parts=[]; prior_parts=[]; records=[]; forecasts={}
+    latest=data.loc[data.close.notna()].iloc[[-1]]
+    cutoff=start
+    while cutoff<=end:
+        stop=cutoff+pd.Timedelta(days=WF_STEP_DAYS)
+        candidates=data.loc[(data.index>=cutoff)&(data.index<stop)&(data.index<=end)].dropna(subset=["close"])
+        if candidates.empty:
+            cutoff=stop
+            continue
+        fit,cal,policy,n=walk_forward_partitions(rows,cutoff)
+        if not fit[WF_SENTIMENT_FEATURES].notna().any().all():
+            raise ValueError("Missing sentiment features in the pre-fold fit slice")
+        fold_id=len(records)+1
+        fold_oos=rows.loc[(rows.index>=cutoff)&(rows.index<stop)]
+        record={"fold_id":fold_id,"decision_start":iso(cutoff),"decision_end_exclusive":iso(stop),
+                "last_scored_decision":iso(candidates.index[-1]),
+                "fit_n":len(fit),"calibration_n":len(cal),"policy_n":len(policy),"known_train_n":n,
+                "purged_n":n-len(fit)-len(cal)-len(policy),
+                "fit_end":iso(fit.index[-1]),"fit_last_label_at":iso(fit.label_end.max()),
+                "calibration_start":iso(cal.index[0]),"calibration_last_label_at":iso(cal.label_end.max()),
+                "policy_start":iso(policy.index[0]),"policy_last_label_at":iso(policy.label_end.max()),
+                "oos_n":len(fold_oos),"thresholds":{}}
+        for name in models:
+            for version,columns in variants:
+                key=f"{name}_{version}"
+                model,q=fold_model(name,columns,fit,cal,policy)
+                p=model.predict(candidates)
+                parts[key].append(pd.Series(p,index=candidates.index))
+                threshold_parts[key].append(pd.Series(q,index=candidates.index))
+                record["thresholds"][key]=q
+                if version=="price_sentiment" and latest.index[0] in candidates.index:
+                    up=float(model.predict(latest)[0])
+                    forecasts[name]={"as_of":iso(latest.index[0]),"reference_price_at":iso(latest.price_close_at.iloc[0]),
+                        "reference_price":float(latest.close.iloc[0]),
+                        "target_decision_at":iso(latest.index[0]+hours*HOUR),
+                        "target_reference_at":iso(latest.price_close_at.iloc[0]+hours*HOUR),
+                        "market_window_status":forecast_window(asset,latest.price_close_at.iloc[0],latest.index[0],hours),
+                        "upside_probability":up,"downside_probability":1-up,
+                        "calibration_slope":float(model.calibrator.coef_[0,0]),"feature_attribution":model.attribution(latest),
+                        "policy_threshold":q,"trained_before":iso(cutoff)}
+        fold_parts.append(pd.Series(fold_id,index=candidates.index))
+        prior_parts.append(pd.Series(float(fit.target.mean()),index=candidates.index))
+        records.append(record)
+        cutoff=stop
+    signals={k:pd.concat(v) for k,v in parts.items()}
+    thresholds={k:pd.concat(v) for k,v in threshold_parts.items()}
+    fold_index=pd.concat(fold_parts)
+    oos=rows.loc[(rows.index>=start)&rows.index.isin(fold_index.index)]
+    if len(oos)<MIN_OOS or not oos.index.is_unique:
+        raise ValueError("Insufficient or duplicate OOS decisions")
+    comparison={k:evaluate(oos,s.loc[oos.index].to_numpy()) for k,s in signals.items()}
+    for name in models:
+        comparison[f"{name}_incremental"]=paired_brier_interval(oos,
+            signals[f"{name}_price_only"].loc[oos.index].to_numpy(),
+            signals[f"{name}_price_sentiment"].loc[oos.index].to_numpy(),asset)
+    prior=pd.concat(prior_parts)
+    comparison["training_prior"]=evaluate(oos,prior.loc[oos.index].to_numpy())
+    results={}
+    for name in models:
+        base=f"{name}_price_only"; full=f"{name}_price_sentiment"
+        act=data.posts_in_last_3h.reindex(signals[full].index).ge(WF_ACTIVE_MIN)
+        full_wanted=signals[full].gt(thresholds[full])&act
+        base_wanted=signals[base].gt(thresholds[base])
+        for suffix,key,wanted in (("full",full,full_wanted),("baseline",base,base_wanted),
+                                  ("baseline_matched_gate",base,base_wanted&act)):
+            results[f"{name}_{suffix}"]=simulate(data,start,end,signals[key],asset,desired_positions=wanted)
+    results["buy_hold"]=simulate(data,start,end,pd.Series(dtype=float),asset,buy_hold=True)
+    base,full=comparison["xgboost_price_only"],comparison["xgboost_price_sentiment"]
+    ret=results["xgboost_full"]["metrics"]["total_return_pct"]
+    primary=comparison["xgboost_incremental"]
+    initial=records[0]
+    return {"horizon_hours":hours,
+            "evidence":{"auc_delta":full["roc_auc"]-base["roc_auc"] if full["roc_auc"] is not None and base["roc_auc"] is not None else None,
+                "net_return_delta_vs_matched_gate_pct_points":ret-results["xgboost_baseline_matched_gate"]["metrics"]["total_return_pct"],
+                "net_return_delta_vs_buy_hold_pct_points":ret-results["buy_hold"]["metrics"]["total_return_pct"],
+                "brier_ci_excludes_zero_favourably":bool(primary["ci95"] is not None and primary["ci95"][0]>0),
+                "interpretation":"Retrospective expanding walk-forward on previously inspected archive; confirm on a new frozen period."},
+            "split":{"train_fraction":None,"labels_total":len(rows),"fit_n":initial["fit_n"],
+                "calibration_n":initial["calibration_n"],"oos_n":len(oos),"train_initial_n":initial["known_train_n"],
+                "purged_n":initial["purged_n"],"fit_end":initial["fit_end"],"fit_last_label_at":initial["fit_last_label_at"],
+                "calibration_start":initial["calibration_start"],"calibration_last_label_at":initial["calibration_last_label_at"],
+                "oos_start":iso(start),"oos_last_label_decision":iso(oos.index[-1]),"oos_market_end":iso(end)},
+            "walk_forward":{"initial_days":WF_INITIAL_DAYS,"step_days":WF_STEP_DAYS,"quantile":WF_QUANTILE,
+                "active_min_posts":WF_ACTIVE_MIN,"folds":records,"split_summary_scope":"first_fold"},
+            "conditional_metrics":conditional_eval(oos,signals),
+            "metrics":comparison,"forecast":forecasts,"backtest":results,"oos_lead_lag":lead_lag(data,start,end),
+            "oos_predictions":[{"timestamp":iso(t),"target":int(row.target),"forward_return":float(row.forward_return),
+                "fold_id":int(fold_index.loc[t]),"posts_in_last_3h":int(row.posts_in_last_3h),
+                "active_social":bool(row.posts_in_last_3h>=WF_ACTIVE_MIN),
+                **{k:float(s.loc[t]) for k,s in signals.items()}} for t,row in oos.iterrows()]}
+
+
 def export_market_history(data):
     """Last seven days of aggregate observations; no private raw texts."""
     columns = ["close", "sentiment_index", "sentiment_momentum", "volume_zscore",
-               "sentiment_weight_sum", "sentiment_weighted_score_sum", "sentiment_unweighted_score_sum"]
+               "sentiment_weight_sum", "sentiment_weighted_score_sum", "sentiment_unweighted_score_sum", *COVERAGE_FEATURES]
     return [
         {"timestamp":iso(t), "price_close_at":iso(row.price_close_at) if pd.notna(row.price_close_at) else None,
          "post_volume":int(row.post_volume) if "post_volume" in row and pd.notna(row.post_volume) else None,
@@ -425,7 +584,9 @@ def export_market_history(data):
     ]
 
 
-def run(path, asset):
+def run(path, asset, mode="walk_forward"):
+    if mode not in ("static","walk_forward"):
+        raise ValueError("Unknown validation mode")
     data = build_model_features(load_features(path, asset))
     provenance = str(data.post_data_kind.iloc[0])
     manifest_path = path.with_suffix(".json")
@@ -452,7 +613,14 @@ def run(path, asset):
                               "source_limit": "Point-in-time archive coverage, corporate actions and NLP accuracy require independent audit."},
               "source_manifest": manifest,
               "market_history": export_market_history(data),
-              "horizons": {f"{h}h": run_horizon(data, asset, h) for h in HORIZONS}}
+              "horizons": {f"{h}h": (run_walk_forward_horizon if mode=="walk_forward" else run_horizon)(data, asset, h) for h in HORIZONS}}
+    if mode=="walk_forward":
+        output["validation_method"]="expanding_walk_forward"
+        output["methodology"].update({"upside_threshold":None,"volume_zscore_threshold":None,
+                                      "sentiment_features":WF_SENTIMENT_FEATURES,
+                                      "calibration":"independent_chronological_fit_calibration_and_policy",
+                                      "entry_rule":"fold_training_policy_quantile_0.90_strictly_above_and_posts_last_3h_gte_3",
+                                      "initial_training_days":WF_INITIAL_DAYS,"refit_every_days":WF_STEP_DAYS})
     return output
 
 
@@ -473,10 +641,11 @@ def main(argv=None):
     p.add_argument("--asset", required=True, choices=ASSETS)
     p.add_argument("--input", type=Path, help="Defaults to exports/processed_features_ASSET.parquet")
     p.add_argument("--output-dir", type=Path, default=Path("exports"))
+    p.add_argument("--mode",choices=("walk_forward","static"),default="walk_forward",help="Use static only to reproduce legacy research")
     args = p.parse_args(argv)
     logging.basicConfig(level=logging.INFO)
     path = args.input or Path("exports") / f"processed_features_{args.asset}.parquet"
-    output = run(path, args.asset)
+    output = run(path, args.asset, mode=args.mode)
     for h, result in output["horizons"].items():
         print(f"\n{args.asset} | {h} | {output['data_kind']} | OOS only")
         table = {k:v for k,v in result["metrics"].items() if not k.endswith("_incremental")}

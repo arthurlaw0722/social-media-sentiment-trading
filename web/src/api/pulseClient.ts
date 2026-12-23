@@ -30,6 +30,7 @@ type Forecast = {
   target_decision_at: string; target_reference_at: string; market_window_status: MarketWindow
   upside_probability: number; downside_probability: number; calibration_slope: number
   feature_attribution: Attribution
+  policy_threshold?: number; trained_before?: string
 }
 type TradeMetrics = {
   total_return_pct: number; annualized_sharpe: number | null; max_drawdown_pct: number
@@ -41,6 +42,8 @@ type HorizonReport = {
   metrics: Record<string, unknown>
   evidence: Record<string, unknown>
   split: Record<string, unknown>
+  walk_forward?: {initial_days:90;step_days:14;quantile:0.9;active_min_posts:3;folds: {fold_id:number;decision_start:string;decision_end_exclusive:string;thresholds:Record<string,number>;oos_n:number}[];split_summary_scope:"first_fold"}
+  conditional_metrics?: Record<"all"|"active"|"silent",{n:number;metrics:Record<string,unknown>}>
   oos_lead_lag: {horizon_hours:number; pearson_r:number|null; spearman_ic:number|null; n:number}[]
   backtest: Record<string, {
     metrics: TradeMetrics
@@ -48,7 +51,7 @@ type HorizonReport = {
     trades: {entry_at:string; exit_at:string; signal_at:string|null; net_return:number}[]
   }>
   oos_predictions: {timestamp:string; target:0|1; forward_return:number; logistic_price_only:number;
-    logistic_price_sentiment:number; xgboost_price_only:number; xgboost_price_sentiment:number}[]
+    logistic_price_sentiment:number; xgboost_price_only:number; xgboost_price_sentiment:number; fold_id?:number; posts_in_last_3h?:number; active_social?:boolean}[]
 }
 type PairedTest = {
   n_days:number; block_days:number; mean_improvement:number|null; p_value:number|null
@@ -59,6 +62,7 @@ type ValidationHorizon = {
     predictive_log_loss_improvement:PairedTest
     economic_net_daily_return_improvement:PairedTest
   }>
+  conditional_paired_tests?: Record<"active"|"silent",Record<"logistic"|"xgboost",PairedTest & {observed_days:number;n_predictions:number}>>
   regime_breakdown:{
     method:string; training_week_count:number; training_median_weekly_volatility:number
     regimes:Record<'high'|'low'|'unknown',{
@@ -71,6 +75,7 @@ export type PulseResponse = {
   schema_version: 'pulse.quant.v1'; asset: Symbol; data_kind: string
   market_regime: 'CRYPTO'|'US_EQUITIES'; data_end: string
   forecast_status: 'historical_as_of_not_live'; primary_model:'xgboost'
+  validation_method?: 'expanding_walk_forward'
   window:{timeframe:Timeframe; start:string; end:string; metrics_scope:'full_oos';
     array_scope:'requested_window'; equity_basis:'full_oos_normalized'}
   dashboard: ResearchView | null
