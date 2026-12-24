@@ -403,7 +403,7 @@ def create_app(data_dir=None, *, allow_synthetic=False, origins=None, nlp_servic
             if payload.asset!=asset:raise ValueError("Asset mismatch")
             now=pd.Timestamp.now(tz="UTC")
             if pd.Timestamp(payload.generated_at)>now+pd.Timedelta(seconds=60):raise ValueError("Future snapshot")
-            if now-pd.Timestamp(payload.generated_at)>pd.Timedelta(minutes=20):
+            if now-pd.Timestamp(payload.generated_at)>pd.Timedelta(seconds=max(1200,int(payload.poll_interval_seconds*2.5))):
                 payload.forecast_status="live_stale"
         except Exception:
             raise HTTPException(503,"Invalid live snapshot") from None

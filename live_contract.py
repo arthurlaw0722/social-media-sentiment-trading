@@ -16,6 +16,7 @@ class SourceStatus(Strict):
     partial:int
     cadence_seconds:int|None=None
     latency:str|None=None
+    contributors:list[str]=Field(default_factory=list)
 
 class Sources(Strict):
     news:SourceStatus
@@ -53,7 +54,7 @@ class Row(Strict):
     coverage_observed:bool
 
 class Headline(Strict):
-    provider:Literal["cryptopanic","finnhub"]
+    provider:Literal["cryptopanic","finnhub","finnhub_crypto","coindesk_rss","cointelegraph_rss"]
     source:str
     title:str
     url:str|None
@@ -88,6 +89,7 @@ class LiveSnapshot(Strict):
     forecast_status:Literal["live_streaming","live_degraded","live_stale"]
     generated_at:datetime
     data_end:datetime
+    poll_interval_seconds:int=Field(default=300,ge=300)
     price_forecast:None
     forecast_note:str
     market_quote:Quote|None

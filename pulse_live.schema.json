@@ -104,7 +104,10 @@
         "provider": {
           "enum": [
             "cryptopanic",
-            "finnhub"
+            "finnhub",
+            "finnhub_crypto",
+            "coindesk_rss",
+            "cointelegraph_rss"
           ],
           "title": "Provider",
           "type": "string"
@@ -449,6 +452,13 @@
           ],
           "default": null,
           "title": "Latency"
+        },
+        "contributors": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Contributors",
+          "type": "array"
         }
       },
       "required": [
@@ -573,6 +583,12 @@
       "format": "date-time",
       "title": "Data End",
       "type": "string"
+    },
+    "poll_interval_seconds": {
+      "default": 300,
+      "minimum": 300,
+      "title": "Poll Interval Seconds",
+      "type": "integer"
     },
     "price_forecast": {
       "title": "Price Forecast",

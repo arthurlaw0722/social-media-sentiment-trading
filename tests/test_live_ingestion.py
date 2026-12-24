@@ -24,18 +24,18 @@ def quote(asset,now):
 
 def test_provider_auth_routes_and_optional_votes():
     def response(req):
-        if req.url.host=="cryptopanic.com":
-            assert req.url.path=="/api/developer/v2/posts/"
-            assert req.url.params["auth_token"]=="secret-cp"
-            assert req.url.params["currencies"]=="BTC,ETH"
-            return httpx.Response(200,json={"next":"x","results":[cp_record("BTC whale alert",NOW-pd.Timedelta(minutes=5))]})
         assert req.headers["X-Finnhub-Token"]=="secret-finn"
         assert "token" not in req.url.params
+        if req.url.path=="/api/v1/news":
+            assert req.url.params["category"]=="crypto"
+            return httpx.Response(200,json=[finn_record("BTC whale alert and Solana growth",NOW-pd.Timedelta(minutes=5)),
+                                            finn_record("Binance exchange suspends trading",NOW-pd.Timedelta(minutes=5))])
         return httpx.Response(200,json=[finn_record("NVIDIA guidance cut",NOW-pd.Timedelta(minutes=2))])
     with httpx.Client(transport=httpx.MockTransport(response)) as c:
-        items,part=crypto_posts(c,"secret-cp",("BTC","ETH"),NOW)
-        assert part and len(items["BTC"])==1 and not items["ETH"]
-        assert items["BTC"][0]["positive_votes"]==3
+        items=crypto_posts(c,"secret-finn",("BTC","ETH","SOL","BNB","XRP"),NOW)
+        assert len(items["BTC"])==1 and len(items["SOL"])==1
+        assert not items["ETH"] and not items["BNB"]
+        assert items["BTC"][0]["positive_votes"] is None
         data,_=equity_posts(c,"secret-finn","NVDA",NOW)
         assert data[0]["positive_votes"] is None
 
@@ -61,17 +61,16 @@ def test_dedup_startup_votes_and_observed_hour(tmp_path):
     assert s.items("BTC")[1]["eligible"]==1 and s.items("BTC")[1]["score"]==-.95
     s.close()
 
-def test_quota_and_missing_credentials_do_not_call_news(tmp_path):
+def test_missing_credentials_fallback_error_is_degraded(tmp_path):
     s=State(tmp_path)
-    assert s.budget("cryptopanic",NOW,1) and not s.budget("cryptopanic",NOW,1)
     def response(req):
-        assert req.url.host=="api.alternative.me"
+        if req.url.host!="api.alternative.me":return httpx.Response(503)
         return httpx.Response(200,json={"data":[{"value":"40","timestamp":str(int((NOW-pd.Timedelta(hours=1)).timestamp())),"value_classification":"Fear"}]})
     with httpx.Client(transport=httpx.MockTransport(response)) as c:
-        assert cycle(("BTC","NVDA"),tmp_path,s,Settings(None,None),c,lambda *_:pytest.fail("unexpected inference"),market_fetch=quote,now=NOW)==0
+        assert cycle(("BTC","NVDA"),tmp_path,s,Settings(None),c,lambda *_:pytest.fail("unexpected inference"),market_fetch=quote,now=NOW)==0
     for a in ("BTC","NVDA"):
         v=LiveSnapshot.model_validate_json((tmp_path/f"pulse_live_{a}.json").read_bytes())
-        assert v.forecast_status=="live_degraded" and v.sources.news.status=="missing_key" and v.price_forecast is None
+        assert v.forecast_status=="live_degraded" and v.sources.news.status in ("missing_key","news_sources_unavailable") and v.price_forecast is None
         assert v.features.volume_zscore is None and all(r.price is None for r in v.rows)
     s.close()
 
@@ -94,7 +93,7 @@ def test_private_local_endpoint_and_staleness(tmp_path):
     s=State(tmp_path)
     now=NOW-pd.Timedelta(hours=2)
     with httpx.Client(transport=httpx.MockTransport(lambda r:httpx.Response(400))) as c:
-        cycle(("NVDA",),tmp_path,s,Settings(None,None),c,lambda *_:pytest.fail("unexpected inference"),market_fetch=quote,now=now)
+        cycle(("NVDA",),tmp_path,s,Settings(None),c,lambda *_:pytest.fail("unexpected inference"),market_fetch=quote,now=now)
     s.close()
     client=TestClient(create_app(tmp_path))
     res=client.get("/api/v1/live/NVDA")

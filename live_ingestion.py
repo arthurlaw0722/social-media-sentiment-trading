@@ -36,7 +36,10 @@ from run_equity_validation import FINBERT_REVISION, expected_bars
 LOG = logging.getLogger("pulse.live")
 for _logger in ("httpx","httpcore"):logging.getLogger(_logger).setLevel(logging.CRITICAL)
 HOUR = nlp.HOUR
-CP_URL = "https://cryptopanic.com/api/developer/v2/posts/"
+FINN_CRYPTO_URL = "https://finnhub.io/api/v1/news"
+RSS_FEEDS = {"coindesk_rss":"https://www.coindesk.com/arc/outboundfeeds/rss/",
+             "cointelegraph_rss":"https://cointelegraph.com/rss"}
+RSS_NAMES={"coindesk_rss":"CoinDesk","cointelegraph_rss":"Cointelegraph"}
 FINN_URL = "https://finnhub.io/api/v1/company-news"
 FNG_URL = "https://api.alternative.me/fng/"
 RETENTION = pd.Timedelta(days=14)
@@ -52,24 +55,12 @@ class ProviderError(Exception):
 
 @dataclass(frozen=True)
 class Settings:
-    cryptopanic: str | None
     finnhub: str | None
-    cp_budget: int = 100
-    cp_min_interval: int = 300
 
     @classmethod
     def load(cls, env_file):
         load_dotenv(env_file, override=False, interpolate=False)
-        budget = int(os.getenv("CRYPTOPANIC_MONTHLY_BUDGET", "100"))
-        interval = int(os.getenv("CRYPTOPANIC_MIN_INTERVAL_SECONDS", "300"))
-        if budget < 1 or interval < 300:
-            raise ValueError("CryptoPanic budget must be positive; min interval at least 300s")
-        return cls(os.getenv("CRYPTOPANIC_API_KEY") or None, os.getenv("FINNHUB_API_KEY") or None, budget, interval)
-
-    @property
-    def cp_spacing(self):
-        # Conservative local allocation, NOT a claim about the user's plan.
-        return max(self.cp_min_interval, math.ceil(31 * 86400 / self.cp_budget))
+        return cls(os.getenv("FINNHUB_API_KEY") or None)
 
 
 def get_json(client, url, *, params=None, headers=None, attempts=3):
@@ -149,8 +140,8 @@ def count(value):
 
 
 def normalize_post(row, provider, asset, now):
-    title = row.get("title") if provider == "cryptopanic" else row.get("headline")
-    when = timestamp(row.get("published_at") if provider == "cryptopanic" else row.get("datetime"))
+    title = row.get("headline",row.get("title"))
+    when = timestamp(row.get("datetime",row.get("published_at")))
     if not isinstance(title, str) or not title.strip() or pd.isna(when) or when > now or when < now - RETENTION:
         return None
     title = " ".join(title.strip().split())[:1000]
@@ -164,23 +155,68 @@ def normalize_post(row, provider, asset, now):
             "negative_votes":count(votes.get("negative"))}
 
 
-def crypto_posts(client, key, assets, now):
-    response = get_json(client, CP_URL, params={"auth_token":key,"currencies":",".join(assets),"regions":"en","kind":"all"},attempts=1)
-    if not isinstance(response, dict) or not isinstance(response.get("results"), list):
-        raise ProviderError("invalid_response")
-    out = {a:[] for a in assets}
-    for row in response["results"]:
-        if not isinstance(row, dict): continue
-        instruments = row.get("instruments", row.get("currencies", []))
-        codes = {str(x.get("code","")).upper() for x in instruments if isinstance(x,dict)} if isinstance(instruments,list) else set()
-        for asset in assets:
-            if asset not in codes and not nlp._asset_match(str(row.get("title","")),asset):
-                continue
-            item = normalize_post(row,"cryptopanic",asset,now)
-            if item: out[asset].append(item)
-    # No unbounded pagination or repeated calls on free/legacy plans. Explicitly
-    # expose first-page sampling; provider may omit votes/URLs/instrument fields.
-    return out, bool(response.get("next"))
+CRYPTO_ALIASES = {
+    "BTC": ("Bitcoin",),
+    "ETH": ("Ethereum","Ether"),
+    "SOL": ("Solana",),
+    "BNB": ("BNB Chain","Binance Coin","BNB Smart Chain"),
+    "XRP": ("Ripple",),
+}
+
+def crypto_matches(title, related, assets):
+    """Word-boundary matches for ticker/name; never equate Binance the exchange to BNB."""
+    title=str(title or "")
+    tokens=set(re.findall(r"[A-Za-z0-9]+",str(related or "").upper()))
+    matched=[]
+    for asset in assets:
+        ticker=bool(re.search(rf"(?<![\w])[$]?{asset}(?![\w])",title))
+        aliases="|".join(re.escape(x) for x in CRYPTO_ALIASES[asset])
+        named=bool(re.search(rf"(?<![\w])(?:{aliases})(?![\w])",title,re.I))
+        if asset in tokens or ticker or named: matched.append(asset)
+    return matched
+
+def route_crypto(rows, provider, assets, now):
+    out={a:[] for a in assets}
+    for row in rows:
+        if not isinstance(row,dict): continue
+        for a in crypto_matches(row.get("headline",row.get("title")),row.get("related"),assets):
+            item=normalize_post(row,provider,a,now)
+            if item:out[a].append(item)
+    return out
+
+def crypto_posts(client,key,assets,now):
+    """Finnhub Market News: one request per cycle, not five ticker requests."""
+    response=get_json(client,FINN_CRYPTO_URL,params={"category":"crypto"},
+                      headers={"X-Finnhub-Token":key})
+    if not isinstance(response,list):raise ProviderError("invalid_response")
+    return route_crypto(response,"finnhub_crypto",assets,now)
+
+def rss_posts(client,provider,assets,now):
+    """Parse only an official publisher RSS feed; no HTML scraping or full text."""
+    from defusedxml import ElementTree as ET
+    from email.utils import parsedate_to_datetime
+    try:
+        with client.stream("GET",RSS_FEEDS[provider],headers={"Accept":"application/rss+xml, application/xml, text/xml"}) as r:
+            if r.status_code==429:raise ProviderError("rate_limited",900)
+            if r.status_code!=200:raise ProviderError(f"http_{r.status_code}",900)
+            body=bytearray()
+            for chunk in r.iter_bytes():
+                body.extend(chunk)
+                if len(body)>2_000_000:raise ProviderError("response_too_large")
+        document=ET.fromstring(bytes(body))
+        items=document.findall("./channel/item")
+        if document.tag.lower().split("}")[-1]!="rss" or document.find("./channel") is None:
+            raise ProviderError("invalid_rss")
+        rows=[]
+        for item in items[:250]:
+            try:when=parsedate_to_datetime(item.findtext("pubDate") or "")
+            except (ValueError,TypeError,OverflowError):continue
+            if when.tzinfo is None:continue
+            rows.append({"headline":item.findtext("title"),"datetime":when.isoformat(),
+                         "url":item.findtext("link"),"source":RSS_NAMES[provider]})
+        return route_crypto(rows,provider,assets,now)
+    except ProviderError:raise
+    except Exception:raise ProviderError("rss_unavailable",900) from None
 
 
 def equity_posts(client, key, asset, now):
@@ -274,7 +310,7 @@ class State:
                 for p,score in zip(group,scores):
                     score=nlp.slang_override(p["title"],float(score),asset)
                     # First-seen clock is authoritative; don't backdate late stories.
-                    eligible=int(previous is not None and pd.Timestamp(p["published_at"]) >= pd.Timestamp(previous)-pd.Timedelta(hours=1))
+                    eligible=int(previous is not None and pd.Timestamp(p["published_at"]) >= max(pd.Timestamp(previous)-pd.Timedelta(hours=1),now-pd.Timedelta(hours=2)))
                     self.db.execute("INSERT INTO item VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
                         (asset,p["provider"],p["source"],p["title"],p["url"],p["url_hash"],p["text_hash"],
                          p["published_at"],p["seen_at"],score,p["positive_votes"],p["negative_votes"],eligible))
@@ -340,7 +376,7 @@ def market_data(asset,now):
     return rows,latest,source
 
 
-def make_snapshot(asset,now,items,polls,prices,quote,source_status,fng):
+def make_snapshot(asset,now,items,polls,prices,quote,source_status,fng,poll_interval=300):
     start,end,offset=time_grid(asset,now)
     index=pd.date_range(start+HOUR,end,freq="h")
     frame=pd.DataFrame(index=index)
@@ -362,6 +398,8 @@ def make_snapshot(asset,now,items,polls,prices,quote,source_status,fng):
     # An hour is sampled only when successful polls span its boundaries with
     # no gap >20 minutes or failed poll. For delayed/low-quota sources this
     # intentionally leaves the 168-hour Z-score unavailable.
+    tolerance=pd.Timedelta(seconds=max(900,poll_interval))
+    max_gap=pd.Timedelta(seconds=max(1200, int(poll_interval*1.5)))
     good=pd.DatetimeIndex(good)
     if len(good):
         for bucket in index:
@@ -369,11 +407,11 @@ def make_snapshot(asset,now,items,polls,prices,quote,source_status,fng):
             l=good.searchsorted(lower,side="left"); r=good.searchsorted(bucket,side="right")
             left=max(0,l-1);right=min(len(good),r+1)
             segment=good[left:right]
-            if (len(segment)>=2 and segment[0]<=lower+pd.Timedelta(minutes=15)
-                and segment[0]>=lower-pd.Timedelta(minutes=20)
-                and segment[-1]>=bucket-pd.Timedelta(minutes=15)
-                and segment[-1]<=bucket+pd.Timedelta(minutes=20)
-                and (segment[1:]-segment[:-1]).max()<=pd.Timedelta(minutes=20)
+            if (len(segment)>=2 and segment[0]<=lower+tolerance
+                and segment[0]>=lower-max_gap
+                and segment[-1]>=bucket-tolerance
+                and segment[-1]<=bucket+max_gap
+                and (segment[1:]-segment[:-1]).max()<=max_gap
                 and not any(lower<=x<bucket for x in bad)):
                 known.add(bucket)
     frame["covered"]=frame.index.isin(known)
@@ -410,11 +448,11 @@ def make_snapshot(asset,now,items,polls,prices,quote,source_status,fng):
     last=frame.iloc[-1]
     news=source_status["news"]; market=source_status["market"]
     # The badge means active acquisition, NOT validation of a price predictor.
-    fresh_news=news["status"]=="ok" and news.get("last_success") and now-pd.Timestamp(news["last_success"])<=pd.Timedelta(minutes=20)
+    fresh_news=news["status"]=="ok" and news.get("last_success") and now-pd.Timestamp(news["last_success"])<=pd.Timedelta(seconds=max(1200,int(poll_interval*2.5)))
     active=market["status"]=="ok" and bool(fresh_news) and quote is not None
     return {"schema_version":"pulse.live.v2","asset":asset,"market_regime":nlp.ASSETS[asset][0],
        "forecast_status":"live_streaming" if active else "live_degraded","generated_at":iso(now),"data_end":iso(end),
-       "price_forecast":None,"forecast_note":"Live news NLP is unvalidated for price prediction; frozen historical research remains separate.",
+       "poll_interval_seconds":poll_interval,"price_forecast":None,"forecast_note":"Live news NLP is unvalidated for price prediction; frozen historical research remains separate.",
        "market_quote":quote,"sources":source_status,"fear_greed":fng if asset in nlp.CRYPTO_ASSETS else None,
        "features":{"sentiment_index":finite(last.score),"sentiment_momentum":finite(momentum.iloc[-1]),"volume_zscore":finite(z.iloc[-1]),
                    "covered_hours_7d":int(frame.covered.tail(168).sum())},
@@ -422,7 +460,7 @@ def make_snapshot(asset,now,items,polls,prices,quote,source_status,fng):
          "raw_seen":sum(p["raw"] for p in polls),"filtered_or_duplicate":sum(p["rejected"] for p in polls)}}
 
 
-def cycle(assets,root,state,settings,client,predict,*,market_fetch=market_data,now=None):
+def cycle(assets,root,state,settings,client,predict,*,market_fetch=market_data,now=None,poll_interval=300):
     fixed=now is not None
     now=now or pd.Timestamp.now(tz="UTC")
     def observed(): return now if fixed else pd.Timestamp.now(tz="UTC")
@@ -436,36 +474,60 @@ def cycle(assets,root,state,settings,client,predict,*,market_fetch=market_data,n
     def error_status(e):
         return e.status if isinstance(e,ProviderError) else "provider_or_inference_error"
     if crypto:
-        name="cryptopanic"
-        if not settings.cryptopanic: state.record_provider(name,now,"missing_key")
-        elif due(name,settings.cp_spacing):
-            if not state.budget(name,now,settings.cp_budget):
-                state.record_provider(name,now,"quota_exhausted",retry=86400)
-            else:
+        primary="finnhub_crypto"
+        primary_ok=False;primary_attempted=False
+        collected={a:[] for a in crypto}
+        if settings.finnhub and due(primary,240):
+            primary_attempted=True
+            try:
+                collected=crypto_posts(client,settings.finnhub,crypto,now)
+                state.record_provider(primary,observed(),"ok");primary_ok=True
+            except Exception as e:
+                state.record_provider(primary,observed(),error_status(e),retry=getattr(e,"retry_seconds",0))
+        elif not settings.finnhub:
+            state.record_provider(primary,now,"missing_key")
+        # Supplement sparse wires as well as provider failures, once per RSS source.
+        fallback_assets=tuple(a for a in crypto if not any(pd.Timestamp(i["published_at"])>=now-pd.Timedelta(hours=6) for i in collected[a]))
+        fallback_ok=False;fallback_attempted=False
+        used_sources=set()
+        if fallback_assets:
+            for provider in RSS_FEEDS:
+                if not due(provider,240):continue
+                fallback_attempted=True
                 try:
-                    data,partial=crypto_posts(client,settings.cryptopanic,crypto,now)
-                    for asset in crypto:
-                        try:
-                            stamp=observed()
-                            for p in data[asset]: p["seen_at"]=iso(stamp)
-                            state.ingest(asset,data[asset],stamp,predict)
-                        except Exception:
-                            with state.db: state.record_poll(asset,now,"inference_error")
-                    state.record_provider(name,observed(),"ok",partial=partial)
+                    data=rss_posts(client,provider,fallback_assets,now)
+                    for a in fallback_assets:collected[a].extend(data[a])
+                    state.record_provider(provider,observed(),"ok");fallback_ok=True
+                    used_sources.add(provider)
                 except Exception as e:
-                    state.record_provider(name,now,error_status(e),retry=getattr(e,"retry_seconds",0))
-                    with state.db:
-                        for a in crypto: state.record_poll(a,now,error_status(e))
+                    state.record_provider(provider,observed(),error_status(e),retry=getattr(e,"retry_seconds",0))
         for a in crypto:
+            name="crypto_news:"+a
+            # Live acquisition can have zero matched headlines; don't invent sentiment.
+            ok=primary_ok or (a in fallback_assets and fallback_ok)
+            if ok:
+                try:
+                    stamp=observed()
+                    for post in collected[a]:post["seen_at"]=iso(stamp)
+                    state.ingest(a,collected[a],stamp,predict)
+                    state.record_provider(name,observed(),"ok",partial=not primary_ok)
+                except Exception:
+                    state.record_provider(name,observed(),"inference_error")
+                    with state.db:state.record_poll(a,observed(),"inference_error")
+            elif primary_attempted or fallback_attempted or state.get_provider(name)["status"]=="not_started":
+                status=state.get_provider(primary)["status"]
+                if not settings.finnhub and not fallback_ok:status="news_sources_unavailable"
+                state.record_provider(name,now,status if status!="ok" else "poll_skipped")
+                with state.db:state.record_poll(a,now,status if status!="ok" else "poll_skipped")
             status=state.get_provider(name).copy()
-            last=state.polls(a)
-            if last and last[-1]["status"]!="ok": status["status"]=last[-1]["status"]
-            status["cadence_seconds"]=settings.cp_spacing;status["latency"]="Developer/legacy access may be delayed; first-page sample only"
+            status["cadence_seconds"]=poll_interval
+            status["latency"]="Finnhub crypto news; CoinDesk/Cointelegraph RSS fallback; sampled, not a real-time SLA"
+            status["contributors"]=(["finnhub_crypto"] if primary_ok else [])+sorted(used_sources if a in fallback_assets else set())
             statuses[a]=status
     for a in equities:
         name="finnhub:"+a
         if not settings.finnhub: state.record_provider(name,now,"missing_key")
-        elif due(name,300):
+        elif due(name,240):
             try:
                 data,partial=equity_posts(client,settings.finnhub,a,now)
                 stamp=observed()
@@ -476,6 +538,8 @@ def cycle(assets,root,state,settings,client,predict,*,market_fetch=market_data,n
                 state.record_provider(name,now,error_status(e),retry=getattr(e,"retry_seconds",0))
                 with state.db: state.record_poll(a,now,error_status(e))
         statuses[a]=state.get_provider(name)
+        statuses[a]["cadence_seconds"]=poll_interval
+        statuses[a]["contributors"]=["finnhub"] if statuses[a]["status"]=="ok" else []
     # F&G is daily and cached; fallback explicitly retains prior observation.
     fng_path=root/"live_fear_greed.json";fng=None
     if crypto:
@@ -504,7 +568,7 @@ def cycle(assets,root,state,settings,client,predict,*,market_fetch=market_data,n
             quote=previous.get("market_quote");market={}
         source_status={"news":statuses[a],"market":state.get_provider("market:"+a),"fear_greed":state.get_provider("fear_greed") if a in nlp.CRYPTO_ASSETS else None}
         try:
-            snapshot=make_snapshot(a,observed(),state.items(a),state.polls(a),prices,quote,source_status,fng)
+            snapshot=make_snapshot(a,observed(),state.items(a),state.polls(a),prices,quote,source_status,fng,poll_interval=poll_interval)
             LiveSnapshot.model_validate(snapshot)
             write_json(snapshot,path)
         except Exception:
@@ -517,7 +581,7 @@ def main(argv=None):
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--assets",nargs="+",default=["all"]);p.add_argument("--output-dir",type=Path,default=Path("data"))
     p.add_argument("--check-keys",action="store_true",help="Check news access without downloading NLP models or printing keys");p.add_argument("--env-file",type=Path,default=Path(".env"));p.add_argument("--device",choices=("auto","cpu","cuda","mps"),default="auto")
-    p.add_argument("--threads",type=int,default=4);p.add_argument("--loop",action="store_true");p.add_argument("--interval",type=int,default=300)
+    p.add_argument("--quiet",action="store_true",help=" suppress collection counts in public CI logs");p.add_argument("--threads",type=int,default=4);mode=p.add_mutually_exclusive_group();mode.add_argument("--loop",action="store_true");mode.add_argument("--once",action="store_true");p.add_argument("--interval",type=int,default=300)
     args=p.parse_args(argv)
     if args.interval<300 or args.threads<1:p.error("interval must be >=300 seconds; threads positive")
     settings=Settings.load(args.env_file);assets=nlp.resolve_assets(args.assets)
@@ -525,7 +589,7 @@ def main(argv=None):
     destination=args.output_dir.resolve()
     if destination==docs or docs in destination.parents:p.error("Private live provider data cannot be written into the public website")
     os.umask(0o077)
-    logging.basicConfig(level=logging.INFO,format="%(asctime)s %(levelname)s %(message)s")
+    logging.basicConfig(level=logging.WARNING if args.quiet else logging.INFO,format="%(asctime)s %(levelname)s %(message)s")
     # Never allow httpx request logging to print CryptoPanic query token.
     for logger in ("httpx","httpcore","ccxt","yfinance"):logging.getLogger(logger).setLevel(logging.CRITICAL)
     if not args.check_keys:
@@ -543,11 +607,10 @@ def main(argv=None):
                 if args.check_keys:
                     now=pd.Timestamp.now(tz="UTC");failed=0
                     try:
-                        if not settings.cryptopanic:raise ProviderError("missing_key")
-                        if not state.budget("cryptopanic",now,settings.cp_budget):raise ProviderError("quota_exhausted")
-                        data,partial=crypto_posts(client,settings.cryptopanic,tuple(nlp.CRYPTO_ASSETS),now)
-                        print("CryptoPanic: access OK; attributed items",sum(len(v) for v in data.values()))
-                    except ProviderError as e:print("CryptoPanic:",e.status);failed+=1
+                        if not settings.finnhub:raise ProviderError("missing_key")
+                        data=crypto_posts(client,settings.finnhub,tuple(nlp.CRYPTO_ASSETS),now)
+                        print("Finnhub Crypto News: access OK; attributed items",sum(len(v) for v in data.values()))
+                    except ProviderError as e:print("Finnhub Crypto News:",e.status);failed+=1
                     try:
                         if not settings.finnhub:raise ProviderError("missing_key")
                         data,_=equity_posts(client,settings.finnhub,"NVDA",now)
@@ -556,7 +619,7 @@ def main(argv=None):
                     return int(failed>0)
                 while True:
                     began=time.monotonic()
-                    try:errors=cycle(assets,args.output_dir,state,settings,client,predict)
+                    try:errors=cycle(assets,args.output_dir,state,settings,client,predict,poll_interval=args.interval)
                     except Exception:
                         LOG.error("Refresh failed; preserved previous atomic snapshots")
                         errors=len(assets)

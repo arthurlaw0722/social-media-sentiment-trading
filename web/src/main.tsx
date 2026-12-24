@@ -13,7 +13,8 @@ import {ResearchDialog} from './components/ResearchDialog.tsx'
 import {SignalForecast} from './components/SignalForecast.tsx'
 import {computePriceForecast,forecastBias,FORECAST_HOURS,type ForecastHorizon} from '../utils/quantMetrics.ts'
 import {loadPulse,isRealAsset,type EmpiricalStudy} from './services/pulseService.ts'
-import {loadLivePulse,liveWindow,type LiveSnapshot,type LiveHeadline} from './services/livePulse.ts'
+import {importLiveKey} from './services/cloudLive.ts'
+import {loadLivePulse,liveWindow,isHostedPages,type LiveSnapshot,type LiveHeadline} from './services/livePulse.ts'
 import type {ResearchFrame,ResearchView} from './api/pulseClient.ts'
 import './style.css'
 
@@ -194,15 +195,29 @@ function App() {
  },[key,empirical,symbol,range])
  const archive=empirical&&loaded?.key===key?loaded.study:null
  const [liveLoaded,setLiveLoaded]=useState<LiveSnapshot|null>(null)
+ const [cloudKey,setCloudKey]=useState<CryptoKey|null>(null)
+ const [unlockOpen,setUnlockOpen]=useState(false),[unlockInput,setUnlockInput]=useState(''),[unlockError,setUnlockError]=useState('')
+ const [unlockBusy,setUnlockBusy]=useState(false)
+ const unlockDialog=useRef<HTMLDialogElement>(null)
+ useEffect(()=>{if(unlockOpen)unlockDialog.current?.showModal();else unlockDialog.current?.close()},[unlockOpen])
+ async function unlock(){
+   setUnlockBusy(true);setUnlockError('')
+   try{
+    const key=await importLiveKey(unlockInput)
+    await loadLivePulse(symbol,undefined,key)
+    setCloudKey(key);setUnlockInput('');setUnlockOpen(false)
+   }catch(e){setUnlockError(e instanceof DOMException?'Incorrect private live key or encrypted snapshot unavailable':String(e))}
+   finally{setUnlockBusy(false)}
+ }
  useEffect(()=>{
   let active=true
   const controller=new AbortController()
-  const tick=async()=>{try{const data=await loadLivePulse(symbol,controller.signal);if(active)setLiveLoaded(data)}
+  const tick=async()=>{try{const data=await loadLivePulse(symbol,controller.signal,cloudKey);if(active)setLiveLoaded(data)}
     catch{if(active)setLiveLoaded(prev=>prev?.asset===symbol?{...prev,forecast_status:'live_stale'}:null)}}
   setLiveLoaded(null);void tick()
   const timer=window.setInterval(tick,300000)
   return ()=>{active=false;controller.abort();window.clearInterval(timer)}
- },[symbol])
+ },[symbol,cloudKey])
  const live=liveLoaded?.asset===symbol?liveLoaded:null
  const liveView=live?liveWindow(live,range):null
  const simulation=useMemo(()=>empirical?null:makeSimulation(symbol),[symbol,empirical])
@@ -263,8 +278,15 @@ function App() {
   <Heat themes={report.themes} total={report.active} range={range} selected={keyword}
    onTag={tag=>{setKeyword(tag===keyword?null:tag);setSelected(null)}} empirical={empirical&&!live}/>
   <footer><div>{live?<><b>{session}</b> · Personal-use snapshot. Completed hourly bars; price model not validated on news feed. {live.fear_greed&&<><a href={live.fear_greed.url} target="_blank" rel="noopener noreferrer">Alternative.me Bitcoin Fear &amp; Greed</a>: {live.fear_greed.value}/100 · {live.fear_greed.classification} · daily.</>}</>:empirical?<><b>{archive?"EMPIRICAL STUDY (FROZEN ARCHIVE)":"EMPIRICAL ARCHIVE UNAVAILABLE"}</b> {archive?.price_unit==="index_base_100"?"Derived price index and research metrics; historical, not live.":"Historical aggregate research; not live."}</>:<><b>DEMO DATA</b> No empirical archive for this asset. Seeded simulation, APIs offline.</>}</div>
-   <button className="research-link" type="button" aria-haspopup="dialog" onClick={()=>setResearchOpen(true)}>Historical research <ExternalLink size={13}/></button></footer>
+   <div>{isHostedPages()&&<button className="research-link" type="button" onClick={()=>{if(cloudKey){setCloudKey(null);setLiveLoaded(null)}else{setUnlockError("");setUnlockOpen(true)}}}>{cloudKey?"Lock private live":"Unlock private live"}</button>} <button className="research-link" type="button" aria-haspopup="dialog" onClick={()=>setResearchOpen(true)}>Historical research <ExternalLink size={13}/></button></div></footer>
   <details className="method"><summary><CircleHelp size={14}/> Metric definitions</summary><p>{live?"Live: first-seen headlines; startup backlog is display-only. Volume Z requires 168 observed hours; source delays and gaps are not zero volume. Historical research is separate.":empirical?"Archive: weighted sentiment, previous 168-hour volume baseline, calibrated frozen XGBoost. No post-level feed or spam-toggle recalculation survives aggregation.":"Index: mean score of included posts in the selected window. Momentum: EMA 1h minus EMA 24h at the selected bucket resolution, warmed up on earlier data. Volume Z-score: latest hour versus matching UTC hours on the previous seven days using sample standard deviation. The bot filter removes posts with more than three cashtags or credibility below 0.35. Source and keyword filters change the feed and chart event highlights, not aggregate KPIs. Confidence and credibility are simulated."}</p></details>
+  <dialog ref={unlockDialog} className="research-dialog" onClose={()=>{setUnlockOpen(false);setUnlockInput('');setUnlockError('')}}>
+   <div className="dialog-content"><h2>Private cloud live</h2><p>Enter the private live encryption key. It stays in this browser tab and is never sent to GitHub or any API.</p>
+   <form onSubmit={e=>{e.preventDefault();void unlock()}}>
+    <label htmlFor="cloud-live-key">Private live key</label><input id="cloud-live-key" type="password" autoComplete="off" value={unlockInput} onChange={e=>setUnlockInput(e.target.value)} style={{display:"block",width:"100%",background:"#0b1824",border:"1px solid #2a6578",color:"#d8e7ef",padding:10,margin:"8px 0"}}/>
+    {unlockError&&<p role="alert">{unlockError}</p>}<button type="submit" className="research-link" disabled={unlockBusy||!unlockInput}>{unlockBusy?"Unlocking…":"Unlock"}</button> <button type="button" className="research-link" onClick={()=>setUnlockOpen(false)}>Cancel</button>
+   </form></div>
+  </dialog>
   <ResearchDialog open={researchOpen} onClose={()=>setResearchOpen(false)} report={research} symbol={symbol} filterSpam={filterSpam} empirical={empirical} archive={archive} horizon={horizon}/>
  </main></>
 }

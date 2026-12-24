@@ -240,3 +240,6 @@ data/pulse_live_*.json
 data/live_state.sqlite3*
 data/live_fear_greed.json
 data/.live.lock
+
+# Hosted build output is deployed as a Pages artifact, not committed
+docs/data/pulse_live_*.json

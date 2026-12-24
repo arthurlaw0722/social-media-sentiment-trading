@@ -1,14 +1,15 @@
 import {RANGE,type Symbol,type Timeframe} from '../sim/types.ts'
+import {decryptLiveEnvelope} from "./cloudLive.ts"
 import type {ResearchFrame} from '../api/pulseClient.ts'
 
 export type LiveHeadline={
- provider:'cryptopanic'|'finnhub';source:string;title:string;url:string|null;published_at:string;seen_at:string
+ provider:'cryptopanic'|'finnhub'|'finnhub_crypto'|'coindesk_rss'|'cointelegraph_rss';source:string;title:string;url:string|null;published_at:string;seen_at:string
  sentiment_index:number;catalyst:string;positive_votes:number|null;negative_votes:number|null;signal_eligible:boolean
 }
-type Source={status:string;last_success:string|null;latency?:string|null;cadence_seconds?:number|null;partial:number}
+type Source={status:string;last_success:string|null;latency?:string|null;cadence_seconds?:number|null;partial:number;contributors?:string[]}
 export type LiveSnapshot={
  schema_version:'pulse.live.v2';asset:Symbol;market_regime:'CRYPTO'|'US_EQUITIES'
- forecast_status:'live_streaming'|'live_degraded'|'live_stale';generated_at:string;data_end:string;price_forecast:null;forecast_note:string
+ forecast_status:'live_streaming'|'live_degraded'|'live_stale';generated_at:string;data_end:string;price_forecast:null;forecast_note:string;poll_interval_seconds?:number
  market_quote:{price:number;observed_at:string;source:string;unit:'USD'|'USDT'}|null
  sources:{news:Source;market:Source;fear_greed:Source|null}
  fear_greed:{value:number;classification:string;as_of:string;source:'Alternative.me';scope:string;url:string}|null
@@ -26,9 +27,22 @@ export function isLiveSnapshot(value:unknown,asset:Symbol):value is LiveSnapshot
   Number.isFinite(Date.parse(v.generated_at))&&Number.isFinite(Date.parse(v.data_end))&&
   v.rows?.length===168&&Array.isArray(v.headlines)&&!!v.sources?.news&&!!v.sources?.market
 }
-export async function loadLivePulse(asset:Symbol,signal?:AbortSignal):Promise<LiveSnapshot|null>{
- // Live provider terms require personal use: never request or publish private
- // snapshots from the public GitHub Pages deployment.
+export const isHostedPages=()=>window.location.hostname.endsWith('.github.io')
+export async function loadLivePulse(asset:Symbol,signal?:AbortSignal,key?:CryptoKey|null):Promise<LiveSnapshot|null>{
+ const cloud=isHostedPages()
+ if(cloud){
+  if(!key)return null
+  const url=new URL('./data/pulse_live_'+asset+'.json',document.baseURI)
+  const response=await fetch(url,{signal,cache:'no-store'})
+  if(response.status===404)throw new Error('Cloud snapshots are not yet deployed')
+  if(!response.ok)throw new Error('Cloud snapshot unavailable')
+  const data=await decryptLiveEnvelope(await response.json(),asset,key)
+  if(!isLiveSnapshot(data,asset))throw new Error('Invalid decrypted snapshot')
+  const age=Date.now()-Date.parse(data.generated_at)
+  if(age < -60000)throw new Error('Invalid future snapshot')
+  if(age>Math.max(4500000,(data.poll_interval_seconds??1800)*2500))data.forecast_status='live_stale'
+  return data
+ }
  if(!['localhost','127.0.0.1','::1','[::1]'].includes(window.location.hostname))return null
  const configured=import.meta.env.VITE_PULSE_API_BASE as string|undefined
  const url=new URL('/api/v1/live/'+asset,configured||window.location.origin)
