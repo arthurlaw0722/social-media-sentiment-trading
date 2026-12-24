@@ -1,9 +1,29 @@
 # Pulse Terminal
-### Social media sentiment × market research
+### Social media sentiment × quantitative market research
 
-**[Open Pulse Terminal](https://arthurlaw0722.github.io/social-media-sentiment-trading/)** · [Historical research workbench](https://arthurlaw0722.github.io/social-media-sentiment-trading/research.html) · [BTC research case](BTC_CASE.md) · [Web architecture and data contract](WEB_PREVIEW.md)
+## [Open Market Pulse — Live Dashboard](https://arthurlaw0722.github.io/social-media-sentiment-trading/)
 
-A Streamlit portfolio project for testing whether aggregated public-discussion sentiment preceded price returns in a given sample. The long/cash simulation exposes its signal and execution ledger. It does not place orders or provide investment advice.
+**Start here.** The main, current web application covers ten crypto and US equity assets, with automated live telemetry updates every 30 minutes, historical walk-forward validation, and weekly model audits. No local server or login is required to view public telemetry and historical research.
+
+### Additional research and documentation
+
+- [Historical research workbench](https://arthurlaw0722.github.io/social-media-sentiment-trading/research.html) — earlier interactive research preview
+- [BTC research case](BTC_CASE.md) — original historical ablation study
+- [Web architecture and data contract](WEB_PREVIEW.md) — web architecture and data format
+
+Market Pulse investigates whether financial sentiment adds predictive value beyond market data, using CryptoBERT and FinBERT, cost-aware out-of-sample backtesting, and a governed shadow-model evaluation workflow. Public live telemetry uses independently sourced, derived metrics; private data requires the owner's vault key. Live forecast probabilities remain unavailable until prospectively validated. The platform does not place orders or provide investment advice.
+
+The screen borrows the time-aligned chart hierarchy of [TradingView layouts](https://www.tradingview.com/support/solutions/43000746975-tradingview-layouts-a-quick-guide/) and the panel and shared-hover patterns of [Grafana dashboards](https://grafana.com/docs/grafana/latest/visualizations/dashboards/build-dashboards/modify-dashboard-settings/). The UI and code are original.
+
+## Web preview
+
+The **Market Pulse** dashboard presents calibrated frozen-archive research for BTC, ETH, SOL, BNB, XRP, NVDA, TSLA, AAPL, MSFT and AMD. Switch assets, timeframes and forecast horizons to explore real aggregated sentiment, an indexed price overlay, and historical out-of-sample strategy performance. The equity overlay follows XNYS regular sessions rather than inventing prices overnight or on weekends. Assets without a validated archive show an unavailable status rather than mock prices or probabilities. Raw social posts, source-level filters and per-hour spam toggles are unavailable in empirical snapshots; the original interactive controls remain available in simulation. These are historical model outputs, not current-market forecasts or trading advice.
+
+For the dashboard source, use `cd web && npm ci && npm run typecheck && npm test && npm run dev`. Run `npm run publish:pages` from `web/` to regenerate the checked-in Pages dashboard assets. Regenerate Python research outputs separately with `python export_web.py`. The interactive CSV research workspace remains Streamlit.
+
+## Legacy Streamlit research workbench
+
+The original local CSV research workspace is retained for reproducible experiments and demonstrations, separate from the current Market Pulse dashboard.
 
 | Workspace | What works |
 | --- | --- |
@@ -14,15 +34,7 @@ A Streamlit portfolio project for testing whether aggregated public-discussion s
 | Data quality | Input validation, duplicate and rejection counts, per-session ledger and aggregate CSV exports |
 | Data sources | Deterministic synthetic demo or authorised CSV uploads; optional read-only Reddit importer |
 
-The screen borrows the time-aligned chart hierarchy of [TradingView layouts](https://www.tradingview.com/support/solutions/43000746975-tradingview-layouts-a-quick-guide/) and the panel and shared-hover patterns of [Grafana dashboards](https://grafana.com/docs/grafana/latest/visualizations/dashboards/build-dashboards/modify-dashboard-settings/). The UI and code are original.
-
-## Web preview
-
-The **Market Pulse** dashboard presents calibrated frozen-archive research for BTC, ETH, SOL, BNB, XRP, NVDA, TSLA, AAPL, MSFT and AMD. Switch assets, timeframes and forecast horizons to explore real aggregated sentiment, an indexed price overlay, and historical out-of-sample strategy performance. The equity overlay follows XNYS regular sessions rather than inventing prices overnight or on weekends. Assets without a validated archive show an unavailable status rather than mock prices or probabilities. Raw social posts, source-level filters and per-hour spam toggles are unavailable in empirical snapshots; the original interactive controls remain available in simulation. These are historical model outputs, not current-market forecasts or trading advice.
-
-For the dashboard source, use `cd web && npm ci && npm run typecheck && npm test && npm run dev`. Run `npm run publish:pages` from `web/` to regenerate the checked-in Pages dashboard assets. Regenerate Python research outputs separately with `python export_web.py`. The interactive CSV research workspace remains Streamlit.
-
-## Run locally
+### Run locally
 
 Use Python **3.12**.
 
@@ -56,7 +68,7 @@ python reddit_import.py --subreddit wallstreetbets --ticker NVDA --limit 50
 
 The default output, `exports/reddit_posts.csv`, is ignored by Git. Do not redistribute raw posts. Follow [Reddit Data API requirements](https://support.reddithelp.com/hc/en-us/articles/16160319875092-Reddit-Data-API-Wiki) for retention and deletion. **The importer is fixture-tested, not verified against a live approved Reddit account.**
 
-## Backtest contract
+## Legacy Streamlit backtest contract
 
 1. Score English text with VADER compound, then average scores across the posts made available to each session. VADER is a lexicon baseline; finance jargon, sarcasm, bots and ticker ambiguity can distort scores.
 2. Map complete UTC-day buckets to **the first strictly later market session**. Friday and weekend posts can roll into Monday; Monday posts cannot set the Monday close position.
@@ -64,9 +76,9 @@ The default output, `exports/reddit_posts.csv`, is ignored by Git. Do not redist
 4. Apply one-way cost at every entry and exit: `(1 + prior_position × market_return) × (1 − cost) − 1`. Mark open positions to market at the end without forced liquidation. Buy & hold is gross over the same window.
 5. Sharpe uses a zero risk-free rate and the selected 252 or 365 periods. It is undefined for near-zero variability. Drawdown is relative to peak net equity.
 
-There is no parameter optimisation, live price feed, broker integration, or claim of out-of-sample validity from the interactive backtest. Lock parameters before testing unseen periods. Check corporate actions, missing sessions, upstream data handling, and licensing. Raw text is not displayed or exported. Uploaded data is processed by the Streamlit host, so do not upload confidential or unauthorised material.
+The legacy interactive backtest has no parameter optimisation, live price feed, broker integration, or claim of out-of-sample validity. Lock parameters before testing unseen periods. Check corporate actions, missing sessions, upstream data handling, and licensing. Raw text is not displayed or exported. Uploaded data is processed by the Streamlit host, so do not upload confidential or unauthorised material.
 
-## Signal test
+## Legacy Streamlit signal test
 
 The adjustable backtest is for exploration. **Signal test** asks a narrower question: does adding sentiment change the result of the same price rule?
 
