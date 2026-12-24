@@ -9,6 +9,8 @@ on:
       - 'docs/**'
       - '.github/workflows/live_pulse.yml'
       - 'public_telemetry.py'
+      - 'open_live.py'
+      - 'requirements-live.txt'
       - 'cloud_live.py'
       - 'live_ingestion.py'
 permissions:
@@ -37,6 +39,7 @@ jobs:
           echo "HF_HOME=$RUNNER_TEMP/pulse-model-cache" >> "$GITHUB_ENV"
           echo "PULSE_PRIVATE_STATE=$RUNNER_TEMP/pulse-private" >> "$GITHUB_ENV"
           echo "PULSE_SEALED_STATE=$RUNNER_TEMP/pulse-sealed-state.json" >> "$GITHUB_ENV"
+          echo "PULSE_OPEN_STATE=$RUNNER_TEMP/pulse-open-state.json" >> "$GITHUB_ENV"
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: '3.12'
@@ -51,15 +54,35 @@ jobs:
           path: ${{ env.PULSE_SEALED_STATE }}
           key: pulse-private-state-v2-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: pulse-private-state-v2-
+      - name: Restore independent encrypted open-source state
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ env.PULSE_OPEN_STATE }}
+          key: pulse-open-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: pulse-open-v1-
       - name: Install CPU runtime
         run: |
           python -m pip install 'torch==2.9.1+cpu' --index-url https://download.pytorch.org/whl/cpu
           python -m pip install -r requirements-live.txt
+      - name: Refresh independent public open-source telemetry
+        id: open_refresh
+        env:
+          PULSE_LIVE_KEY: ${{ secrets.PULSE_LIVE_KEY }}
+        run: |
+          python open_live.py --destination docs/data --cache "$PULSE_OPEN_STATE"
+          if test -f "$PULSE_OPEN_STATE"; then echo "cache_ready=true" >> "$GITHUB_OUTPUT"; fi
+      - name: Save encrypted open-source state only
+        if: steps.open_refresh.outputs.cache_ready == 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ env.PULSE_OPEN_STATE }}
+          key: pulse-open-v1-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Restore, ingest and encrypt private snapshots
+        id: private_refresh
+        continue-on-error: true
         env:
           FINNHUB_API_KEY: ${{ secrets.FINNHUB_API_KEY }}
           PULSE_LIVE_KEY: ${{ secrets.PULSE_LIVE_KEY }}
-          PUBLIC_DERIVED_METRICS_AUTHORIZED: ${{ vars.PUBLIC_DERIVED_METRICS_AUTHORIZED }}
           RSS_PROCESSING_AUTHORIZED: ${{ vars.RSS_PROCESSING_AUTHORIZED }}
         shell: bash
         run: |
@@ -72,23 +95,26 @@ jobs:
           python cloud_live.py publish --state-dir "$PULSE_PRIVATE_STATE" --destination docs/data
           python cloud_live.py save --state-dir "$PULSE_PRIVATE_STATE" --sealed-state "$PULSE_SEALED_STATE"
           rm -rf "$PULSE_PRIVATE_STATE"
+      - name: Report private vault failure separately
+        if: steps.private_refresh.outcome != 'success'
+        run: |
+          echo "::warning::Private vault refresh failed; publishing independent public telemetry only."
+          rm -f docs/data/pulse_live_*.json
       - name: Save encrypted worker state only
+        if: steps.private_refresh.outcome == 'success'
         uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ${{ env.PULSE_SEALED_STATE }}
           key: pulse-private-state-v2-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Validate public projection and encrypted vault
-        env:
-          PUBLIC_DERIVED_METRICS_AUTHORIZED: ${{ vars.PUBLIC_DERIVED_METRICS_AUTHORIZED }}
         run: |
           python - <<'PY'
           import json
           from pathlib import Path
-          from public_telemetry import PublicTelemetry
-          import os
+          from public_telemetry import OpenTelemetry
           expected={"BTC","ETH","SOL","BNB","XRP","NVDA","TSLA","AAPL","MSFT","AMD"}
           paths=list(Path("docs/data").glob("pulse_live_*.json"))
-          assert len(paths)==10
+          assert len(paths) in (0,10)
           for p in paths:
               v=json.loads(p.read_bytes())
               assert set(v)=={"schema_version","kind","encoding","nonce","ciphertext"}
@@ -97,10 +123,9 @@ jobs:
           public=list(Path("docs/data").glob("pulse_telemetry_*.json"))
           assert len(public)==10
           for p in public:
-              v=PublicTelemetry.model_validate_json(p.read_bytes())
+              v=OpenTelemetry.model_validate_json(p.read_bytes())
               assert v.asset==p.stem.removeprefix("pulse_telemetry_") and v.asset in expected
-              if os.environ.get("PUBLIC_DERIVED_METRICS_AUTHORIZED") != "true":
-                  assert v.visibility=="status_only" and v.metrics is None
+              assert v.visibility=="derived" and v.provenance.news_source in ("GDELT DOC","GDELT GAL","GDELT unavailable")
           assert not list(Path("docs").rglob("*.sqlite3*"))
           assert not list(Path("docs").rglob(".env"))
           PY

@@ -19,7 +19,6 @@ import zipfile
 from datetime import datetime,timezone
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from live_contract import LiveSnapshot
-from public_telemetry import project
 
 ASSETS=("BTC","ETH","SOL","BNB","XRP","NVDA","TSLA","AAPL","MSFT","AMD")
 VERSION="pulse.live.sealed.v1"
@@ -71,10 +70,9 @@ def atomic(path,data):
 def encoded(value):return json.dumps(value,separators=(",",":"),allow_nan=False).encode()
 
 
-def publish(root,destination,key,*,public_derived_authorized=False):
+def publish(root,destination,key):
     # Validate all ten before publishing any site artifact. Never publish raw provider JSON.
     payloads={}
-    public={}
     now=datetime.now(timezone.utc)
     for asset in ASSETS:
         source=root/f"pulse_live_{asset}.json"
@@ -83,9 +81,7 @@ def publish(root,destination,key,*,public_derived_authorized=False):
             raise ValueError("Missing, invalid or stale current snapshot for "+asset)
         content=gzip.compress(live.model_dump_json().encode(),compresslevel=6)
         payloads[asset]=encoded(seal(key,asset,content))
-        public[asset]=project(live,public_derived_authorized=public_derived_authorized).model_dump_json().encode()
     for a,data in payloads.items():atomic(destination/f"pulse_live_{a}.json",data)
-    for a,data in public.items():atomic(destination/f"pulse_telemetry_{a}.json",data)
 
 
 def save_state(root,path,key):
@@ -136,7 +132,7 @@ def main(argv=None):
         print("State protected")
     else:
         if not args.destination:p.error("--destination required")
-        publish(args.state_dir,args.destination,key,public_derived_authorized=os.getenv("PUBLIC_DERIVED_METRICS_AUTHORIZED")=="true")
+        publish(args.state_dir,args.destination,key)
         print("All 10 snapshots sealed for private browser access")
 
 

@@ -1,0 +1,461 @@
+{
+  "$defs": {
+    "OpenProvenance": {
+      "additionalProperties": false,
+      "description": "Fixed source identifiers; no URLs from individual articles or USD quotes.",
+      "properties": {
+        "news_source": {
+          "enum": [
+            "GDELT DOC",
+            "GDELT GAL",
+            "GDELT unavailable"
+          ],
+          "title": "News Source",
+          "type": "string"
+        },
+        "news_status": {
+          "enum": [
+            "ok",
+            "partial",
+            "unavailable"
+          ],
+          "title": "News Status",
+          "type": "string"
+        },
+        "news_as_of": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "News As Of"
+        },
+        "model": {
+          "enum": [
+            "CryptoBERT",
+            "FinBERT"
+          ],
+          "title": "Model",
+          "type": "string"
+        },
+        "sample_sentiment_index": {
+          "anyOf": [
+            {
+              "maximum": 100,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Sample Sentiment Index"
+        },
+        "sample_count": {
+          "minimum": 0,
+          "title": "Sample Count",
+          "type": "integer"
+        },
+        "price_source": {
+          "enum": [
+            "Alternative.me",
+            "Unavailable"
+          ],
+          "title": "Price Source",
+          "type": "string"
+        },
+        "price_status": {
+          "enum": [
+            "sampled",
+            "stale",
+            "unavailable",
+            "license_required"
+          ],
+          "title": "Price Status",
+          "type": "string"
+        },
+        "latest_price_index": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Latest Price Index"
+        },
+        "latest_price_observed_at": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Latest Price Observed At"
+        },
+        "price_anchor_at": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Price Anchor At"
+        },
+        "fear_greed": {
+          "anyOf": [
+            {
+              "maximum": 100,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Fear Greed"
+        },
+        "fear_greed_as_of": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Fear Greed As Of"
+        }
+      },
+      "required": [
+        "news_source",
+        "news_status",
+        "news_as_of",
+        "model",
+        "sample_sentiment_index",
+        "sample_count",
+        "price_source",
+        "price_status",
+        "latest_price_index",
+        "latest_price_observed_at",
+        "price_anchor_at",
+        "fear_greed",
+        "fear_greed_as_of"
+      ],
+      "title": "OpenProvenance",
+      "type": "object"
+    },
+    "PublicCatalyst": {
+      "additionalProperties": false,
+      "properties": {
+        "time": {
+          "title": "Time",
+          "type": "integer"
+        },
+        "tag": {
+          "title": "Tag",
+          "type": "string"
+        },
+        "sentiment_index": {
+          "maximum": 100,
+          "minimum": 0,
+          "title": "Sentiment Index",
+          "type": "number"
+        },
+        "count": {
+          "minimum": 3,
+          "title": "Count",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "time",
+        "tag",
+        "sentiment_index",
+        "count"
+      ],
+      "title": "PublicCatalyst",
+      "type": "object"
+    },
+    "PublicMetrics": {
+      "additionalProperties": false,
+      "properties": {
+        "data_end": {
+          "format": "date-time",
+          "title": "Data End",
+          "type": "string"
+        },
+        "price_index_base_at": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Price Index Base At"
+        },
+        "sentiment_index": {
+          "anyOf": [
+            {
+              "maximum": 100,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Sentiment Index"
+        },
+        "sentiment_momentum": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Sentiment Momentum"
+        },
+        "volume_zscore": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Volume Zscore"
+        },
+        "filtered_ratio": {
+          "anyOf": [
+            {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Filtered Ratio"
+        },
+        "upside_probability_1h": {
+          "default": null,
+          "title": "Upside Probability 1H",
+          "type": "null"
+        },
+        "upside_probability_4h": {
+          "default": null,
+          "title": "Upside Probability 4H",
+          "type": "null"
+        },
+        "rows": {
+          "items": {
+            "$ref": "#/$defs/PublicRow"
+          },
+          "maxItems": 168,
+          "minItems": 168,
+          "title": "Rows",
+          "type": "array"
+        },
+        "catalysts": {
+          "items": {
+            "$ref": "#/$defs/PublicCatalyst"
+          },
+          "title": "Catalysts",
+          "type": "array"
+        },
+        "non_regular_bands": {
+          "items": {
+            "maxItems": 2,
+            "minItems": 2,
+            "prefixItems": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "integer"
+              }
+            ],
+            "type": "array"
+          },
+          "title": "Non Regular Bands",
+          "type": "array"
+        }
+      },
+      "required": [
+        "data_end",
+        "price_index_base_at",
+        "sentiment_index",
+        "sentiment_momentum",
+        "volume_zscore",
+        "filtered_ratio",
+        "rows",
+        "catalysts",
+        "non_regular_bands"
+      ],
+      "title": "PublicMetrics",
+      "type": "object"
+    },
+    "PublicRow": {
+      "additionalProperties": false,
+      "properties": {
+        "time": {
+          "title": "Time",
+          "type": "integer"
+        },
+        "price_index": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Price Index"
+        },
+        "sentiment_index": {
+          "anyOf": [
+            {
+              "maximum": 100,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Sentiment Index"
+        },
+        "sentiment_momentum": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Sentiment Momentum"
+        },
+        "volume_zscore": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Volume Zscore"
+        },
+        "post_count": {
+          "minimum": 0,
+          "title": "Post Count",
+          "type": "integer"
+        },
+        "coverage_observed": {
+          "title": "Coverage Observed",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "time",
+        "price_index",
+        "sentiment_index",
+        "sentiment_momentum",
+        "volume_zscore",
+        "post_count",
+        "coverage_observed"
+      ],
+      "title": "PublicRow",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "const": "pulse.telemetry.open.v1",
+      "default": "pulse.telemetry.open.v1",
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "asset": {
+      "enum": [
+        "BTC",
+        "ETH",
+        "SOL",
+        "BNB",
+        "XRP",
+        "NVDA",
+        "TSLA",
+        "AAPL",
+        "MSFT",
+        "AMD"
+      ],
+      "title": "Asset",
+      "type": "string"
+    },
+    "generated_at": {
+      "format": "date-time",
+      "title": "Generated At",
+      "type": "string"
+    },
+    "poll_interval_seconds": {
+      "minimum": 300,
+      "title": "Poll Interval Seconds",
+      "type": "integer"
+    },
+    "pipeline_status": {
+      "enum": [
+        "live_streaming",
+        "live_degraded",
+        "live_stale"
+      ],
+      "title": "Pipeline Status",
+      "type": "string"
+    },
+    "visibility": {
+      "const": "derived",
+      "default": "derived",
+      "title": "Visibility",
+      "type": "string"
+    },
+    "metrics": {
+      "$ref": "#/$defs/PublicMetrics"
+    },
+    "provenance": {
+      "$ref": "#/$defs/OpenProvenance"
+    }
+  },
+  "required": [
+    "asset",
+    "generated_at",
+    "poll_interval_seconds",
+    "pipeline_status",
+    "metrics",
+    "provenance"
+  ],
+  "title": "OpenTelemetry",
+  "type": "object"
+}

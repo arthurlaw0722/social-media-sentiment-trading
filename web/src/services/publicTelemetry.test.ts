@@ -13,7 +13,7 @@ test('heartbeat never masquerades as live market data',()=>{
  assert.equal(isPublicTelemetry(base,'ETH'),false)
 })
 test('derived view has base-100 price, range filtering and only aggregate catalysts',()=>{
- const v:PublicTelemetry={...base,visibility:'derived',metrics:{
+ const v:PublicTelemetry={...base,schema_version:'pulse.telemetry.open.v1',visibility:'derived',provenance:{news_source:'GDELT DOC',news_status:'ok',news_as_of:new Date(end).toISOString(),model:'CryptoBERT',sample_sentiment_index:61,sample_count:3,price_source:'Alternative.me',price_status:'sampled',latest_price_index:101,latest_price_observed_at:new Date(end).toISOString(),price_anchor_at:new Date(end-167*3600000).toISOString(),fear_greed:null,fear_greed_as_of:null},metrics:{
  data_end:new Date(end).toISOString(),price_index_base_at:end-167*3600000,sentiment_index:61,sentiment_momentum:2,volume_zscore:1.8,filtered_ratio:.4,upside_probability_1h:null,upside_probability_4h:null,
  rows:Array.from({length:168},(_,i)=>({time:end-(167-i)*3600000,price_index:100+i*.01,sentiment_index:61,sentiment_momentum:2,volume_zscore:1.8,post_count:3,coverage_observed:true})),
  catalysts:[{time:end-2*3600000,tag:'ETF',sentiment_index:63,count:3}],non_regular_bands:[]

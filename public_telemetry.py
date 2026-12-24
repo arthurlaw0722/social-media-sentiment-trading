@@ -134,3 +134,55 @@ def project(snapshot: LiveSnapshot, *, public_derived_authorized: bool = False) 
                             rows=rows,catalysts=catalysts,
                             non_regular_bands=[(b.start,b.end) for b in snapshot.non_regular_bands])
     return PublicTelemetry(**common,visibility="derived",metrics=metrics)
+
+
+class OpenProvenance(Strict):
+    """Fixed source identifiers; no URLs from individual articles or USD quotes."""
+    news_source: Literal["GDELT DOC","GDELT GAL","GDELT unavailable"]
+    news_status: Literal["ok","partial","unavailable"]
+    news_as_of: datetime | None
+    model: Literal["CryptoBERT","FinBERT"]
+    sample_sentiment_index: float | None = Field(ge=0,le=100)
+    sample_count: int = Field(ge=0)
+    price_source: Literal["Alternative.me","Unavailable"]
+    price_status: Literal["sampled","stale","unavailable","license_required"]
+    latest_price_index: float | None = Field(gt=0)
+    latest_price_observed_at: datetime | None
+    price_anchor_at: datetime | None
+    fear_greed: int | None = Field(ge=0,le=100)
+    fear_greed_as_of: datetime | None
+
+    @model_validator(mode="after")
+    def validate_pairs(self):
+        if (self.sample_sentiment_index is None) != (self.sample_count==0):
+            raise ValueError("Invalid sample count")
+        if (self.latest_price_index is None) != (self.latest_price_observed_at is None):
+            raise ValueError("Invalid sampled price")
+        if (self.latest_price_index is None) != (self.price_anchor_at is None):
+            raise ValueError("Invalid price anchor")
+        if (self.fear_greed is None) != (self.fear_greed_as_of is None):
+            raise ValueError("Invalid F&G time")
+        return self
+
+
+class OpenTelemetry(PublicTelemetry):
+    schema_version: Literal["pulse.telemetry.open.v1"] = "pulse.telemetry.open.v1"
+    visibility: Literal["derived"] = "derived"
+    metrics: PublicMetrics
+    provenance: OpenProvenance
+
+    @model_validator(mode="after")
+    def open_sources_only(self):
+        p=self.provenance
+        crypto=self.asset in {"BTC","ETH","SOL","BNB","XRP"}
+        if p.model!=("CryptoBERT" if crypto else "FinBERT"):
+            raise ValueError("Model regime mismatch")
+        for t in (p.news_as_of,p.latest_price_observed_at,p.price_anchor_at,p.fear_greed_as_of):
+            if t is not None and (t.tzinfo is None or t>self.generated_at):
+                raise ValueError("Invalid source clock")
+        if not crypto and (p.price_source!="Unavailable" or p.price_status!="license_required" or
+                           p.latest_price_index is not None or self.metrics.price_index_base_at is not None or p.fear_greed is not None):
+            raise ValueError("Equity quote source not licensed for public display")
+        if p.price_source=="Unavailable" and (p.latest_price_index is not None or self.metrics.price_index_base_at is not None):
+            raise ValueError("Unavailable prices cannot carry an index")
+        return self

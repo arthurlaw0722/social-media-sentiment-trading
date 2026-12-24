@@ -66,17 +66,15 @@ def test_fail_closed_schema():
     record["metrics"]["rows"][0]["price"]=12345
     with pytest.raises(ValidationError):PublicTelemetry.model_validate(record)
 
-@pytest.mark.parametrize("authorized",[False,True])
-def test_all_ten_artifacts_are_separate(tmp_path,authorized):
+def test_private_publish_never_creates_public_telemetry(tmp_path):
     source=tmp_path/"source";source.mkdir()
     key=os.urandom(32)
     for asset in cloud_live.ASSETS:
         (source/f"pulse_live_{asset}.json").write_text(snapshot(asset).model_dump_json())
-    dest=tmp_path/"pages";cloud_live.publish(source,dest,key,public_derived_authorized=authorized)
-    assert len(list(dest.glob("*.json")))==20
+    dest=tmp_path/"pages";cloud_live.publish(source,dest,key)
+    assert len(list(dest.glob("*.json")))==10
+    assert not list(dest.glob("pulse_telemetry_*.json"))
     for asset in cloud_live.ASSETS:
         private=json.loads((dest/f"pulse_live_{asset}.json").read_text())
-        public=PublicTelemetry.model_validate_json((dest/f"pulse_telemetry_{asset}.json").read_bytes())
         assert set(private)=={"schema_version","kind","encoding","nonce","ciphertext"}
-        assert public.asset==asset and (public.metrics is not None)==authorized
         assert "PRIVATE_TITLE" not in json.dumps(private)
