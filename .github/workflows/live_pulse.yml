@@ -23,6 +23,8 @@ jobs:
     if: github.ref == 'refs/heads/main' && vars.LIVE_PULSE_ENABLED == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    outputs:
+      pages_artifact: ${{ steps.pages_name.outputs.name }}
     permissions:
       contents: read
       pages: read
@@ -131,9 +133,13 @@ jobs:
           PY
       - name: Configure Pages
         uses: actions/configure-pages@983d7736d9b0ae728b81ab479565c72886d7745b # v5
+      - name: Name deployment artifact for this build attempt
+        id: pages_name
+        run: echo "name=github-pages-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_OUTPUT"
       - name: Upload static build (encrypted snapshots, no credentials)
         uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3
         with:
+          name: ${{ steps.pages_name.outputs.name }}
           path: docs
           retention-days: 1
   deploy:
@@ -149,3 +155,5 @@ jobs:
       - name: Deploy refreshed Pages artifact
         id: deployment
         uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4
+        with:
+          artifact_name: ${{ needs.build.outputs.pages_artifact }}
