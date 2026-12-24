@@ -15,6 +15,7 @@ import {computePriceForecast,forecastBias,FORECAST_HOURS,type ForecastHorizon} f
 import {loadPulse,isRealAsset,type EmpiricalStudy} from './services/pulseService.ts'
 import {importLiveKey} from './services/cloudLive.ts'
 import {loadLivePulse,liveWindow,isHostedPages,type LiveSnapshot,type LiveHeadline} from './services/livePulse.ts'
+import {loadPublicTelemetry,telemetryStatus,telemetryWindow,type PublicTelemetry,type Catalyst} from './services/publicTelemetry.ts'
 import type {ResearchFrame,ResearchView} from './api/pulseClient.ts'
 import './style.css'
 
@@ -162,6 +163,18 @@ function LiveFeed({headlines,status,tag,onClearTag}:{headlines:LiveHeadline[],st
  {h.url&&/^https?:\/\//i.test(h.url)&&<a href={h.url} target="_blank" rel="noopener noreferrer">Original source ↗</a>}</div></article>})}</div>
  <div className="feed-foot">Collected provider sample · {status} · votes shown only if supplied</div></Card>
 }
+function TelemetryFeed({catalysts,tag,onClearTag}:{catalysts:Catalyst[],tag:string|null,onClearTag:()=>void}){
+ const visible=tag?catalysts.filter(c=>c.tag===tag):catalysts
+ return <Card className="panel feed"><div className="panel-head"><div className="kicker"><Radio size={15}/> CATALYST WIRE</div>
+ <div className="feed-title"><h2>High-impact feed</h2><span className="counter">{visible.length}</span></div>
+ <div className="feed-filters"><span className="tag">AGGREGATE EVENTS</span>{tag&&<button className="tag filter-chip" onClick={onClearTag}>#{tag} ×</button>}</div></div>
+ <div className="feed-body">{!visible.length&&<p className="empty">No eligible catalyst group (minimum 3 items per hour). Raw headlines remain in the private vault.</p>}
+ {visible.map(c=>{const polarity=c.sentiment_index>=55?'bullish':c.sentiment_index<=45?'bearish':'neutral';return <article key={c.time+':'+c.tag} className="post" style={{'--wire-accent':POLARITY[polarity].color} as CSSProperties}>
+ <div className="post-head"><span className="source-icon source-reddit"><MessageSquare size={13}/></span><strong>#{c.tag}</strong><span className="post-time">{dayFmt.format(c.time)} {markTime(c.time)} UTC</span></div>
+ <div className="post-meta"><span className="wire-polarity">{POLARITY[polarity].label}</span><span>{c.count} items · hourly group</span></div>
+ <div className="confidence"><span>Mean NLP sentiment</span><span className="bar"><i className="wire-confidence" style={{width:c.sentiment_index+'%'}}/></span><code>{c.sentiment_index.toFixed(1)}</code></div></article>})}</div>
+ <div className="feed-foot">Derived catalyst sample · no verbatim text or individual scores</div></Card>
+}
 function Heat({themes,total,range,selected,onTag,empirical=false}:{themes:{tag:string;count:number}[],total:number,range:Timeframe,selected:string|null,onTag:(tag:string)=>void,empirical?:boolean}) {
  return <Card className="panel heat">
   <div className="panel-head heat-head"><div><div className="kicker"><Layers3 size={15}/> NARRATIVE DENSITY</div><h2>Keyword heatmap</h2></div><span className="heat-caption">Mention counts <b>{range}</b></span></div>
@@ -195,6 +208,16 @@ function App() {
  },[key,empirical,symbol,range])
  const archive=empirical&&loaded?.key===key?loaded.study:null
  const [liveLoaded,setLiveLoaded]=useState<LiveSnapshot|null>(null)
+ const [telemetry,setTelemetry]=useState<PublicTelemetry|null>(null)
+ useEffect(()=>{
+  if(!isHostedPages())return
+  let active=true
+  const controller=new AbortController()
+  const tick=async()=>{try{const data=await loadPublicTelemetry(symbol,controller.signal);if(active)setTelemetry(data)}catch{if(active)setTelemetry(prev=>prev?.asset===symbol?{...prev}:null)}}
+  setTelemetry(null);void tick()
+  const timer=window.setInterval(tick,60000)
+  return ()=>{active=false;controller.abort();window.clearInterval(timer)}
+ },[symbol])
  const [cloudKey,setCloudKey]=useState<CryptoKey|null>(null)
  const [unlockOpen,setUnlockOpen]=useState(false),[unlockInput,setUnlockInput]=useState(''),[unlockError,setUnlockError]=useState('')
  const [unlockBusy,setUnlockBusy]=useState(false)
@@ -218,7 +241,11 @@ function App() {
   const timer=window.setInterval(tick,300000)
   return ()=>{active=false;controller.abort();window.clearInterval(timer)}
  },[symbol,cloudKey])
- const live=liveLoaded?.asset===symbol?liveLoaded:null
+ const live=liveLoaded?.asset===symbol&&(!isHostedPages()||cloudKey)?liveLoaded:null
+ const publicStatus=telemetry?.asset===symbol?telemetry:null
+ const publicView=!live&&publicStatus?telemetryWindow(publicStatus,range):null
+ const derived=!!publicView
+ const publicFresh=publicStatus?telemetryStatus(publicStatus):null
  const liveView=live?liveWindow(live,range):null
  const simulation=useMemo(()=>empirical?null:makeSimulation(symbol),[symbol,empirical])
  const features=useMemo(()=>simulation?computeFeatures(simulation,filterSpam):null,[simulation,filterSpam])
@@ -226,21 +253,21 @@ function App() {
  const research=useMemo(()=>features?runResearch(features.frames):null,[features])
  const emptyTime=Math.floor(Date.now()/HOUR)*HOUR
  const emptyRow:ResearchFrame={time:emptyTime,price:null,priceTime:null,posts:0,seen:null,excluded:null,flagged:null,scoreSum:null,sentiment:null,momentum:null,hourSentiment:null,hourVolume:0,z:null}
- const report:DisplayView=liveView??archive?.dashboard??demoReport??{start:emptyTime-RANGE[range].hours*HOUR,end:emptyRow,rows:[],quotes:[],index:null,total:null,discarded:null,flagged:null,active:0,bucketMinutes:60,events:[],themes:[]}
+ const report:DisplayView=liveView??publicView??archive?.dashboard??demoReport??{start:emptyTime-RANGE[range].hours*HOUR,end:emptyRow,rows:[],quotes:[],index:null,total:null,discarded:null,flagged:null,active:0,bucketMinutes:60,events:[],themes:[]}
  const visible=useMemo(()=>matchingEvents(report.events,platform,keyword),[report.events,platform,keyword])
  const highlights=useMemo(()=>new Set(visible.map(e=>e.id)),[visible])
  const {end,rows,total,discarded,index,flagged}=report
  const stance=index===null?'No usable posts':index>=55?'Bullish':index<=45?'Bearish':'Balanced'
- const filtered=live?(live.stats.raw_seen?100*live.stats.filtered_or_duplicate/live.stats.raw_seen:null):empirical?(archive?100*archive.dataset.filtered_ratio:null):(total?100*(discarded??0)/total:0)
+ const filtered=derived?(publicStatus?.metrics?.filtered_ratio==null?null:100*publicStatus.metrics.filtered_ratio):live?(live.stats.raw_seen?100*live.stats.filtered_or_duplicate/live.stats.raw_seen:null):empirical?(archive?100*archive.dataset.filtered_ratio:null):(total?100*(discarded??0)/total:0)
  const z=end.z, momentum=end.momentum
- const q=live?undefined:archive?.horizons[horizon==='1H'?'1h':'4h'].forecast
- const forecast=live?{upsideProbability:.5,downsideProbability:.5,bias:"neutral" as const,sentiment:end.hourSentiment,momentum,volume:z,volumeMultiplier:1}:q?{upsideProbability:q.upside_probability,downsideProbability:q.downside_probability,bias:forecastBias(q.upside_probability),sentiment:end.hourSentiment,momentum,volume:z,volumeMultiplier:1}:
+ const q=live||derived?undefined:archive?.horizons[horizon==='1H'?'1h':'4h'].forecast
+ const forecast=live||derived?{upsideProbability:.5,downsideProbability:.5,bias:"neutral" as const,sentiment:end.hourSentiment,momentum,volume:z,volumeMultiplier:1}:q?{upsideProbability:q.upside_probability,downsideProbability:q.downside_probability,bias:forecastBias(q.upside_probability),sentiment:end.hourSentiment,momentum,volume:z,volumeMultiplier:1}:
        computePriceForecast({sentiment_index:index,sentiment_momentum:momentum,volume_zscore:z},{window:range,horizon},filterSpam)
  const target=q?Date.parse(q.target_decision_at):end.time+FORECAST_HOURS[horizon]*HOUR
  const asset=ASSETS[symbol]
  const isCrypto=asset.market==='Crypto'
- const session=live?(live.forecast_status==='live_streaming'?'LIVE STREAMING':live.forecast_status==='live_stale'?'LIVE DATA STALE':'LIVE · LIMITED'):empirical?(isCrypto?'FROZEN ARCHIVE':archive?.dashboard.market_session??'FROZEN ARCHIVE'):marketSession(asset.market,end.time)
- const asOf=live?Date.parse(live.generated_at):archive?Date.parse(archive.data_end):AS_OF
+ const session=live?(live.forecast_status==='live_streaming'?'LIVE STREAMING':live.forecast_status==='live_stale'?'LIVE DATA STALE':'LIVE · LIMITED'):derived?(publicFresh==='live_streaming'?'LIVE TELEMETRY':publicFresh==='live_stale'?'TELEMETRY STALE':'TELEMETRY · LIMITED'):empirical?(isCrypto?'FROZEN ARCHIVE':archive?.dashboard.market_session??'FROZEN ARCHIVE'):marketSession(asset.market,end.time)
+ const asOf=live?Date.parse(live.generated_at):derived&&publicStatus?Date.parse(publicStatus.generated_at):archive?Date.parse(archive.data_end):AS_OF
  const clearFocus=()=>{setSelected(null);selectedFrom.current?.focus()}
  return <><header className="site-header"><div className="nav-shell">
   <div className="brand"><div className="brand-icon"><AudioLines size={22}/></div><div><b>PULSE<span> TERMINAL</span></b><small>SOCIAL INTELLIGENCE</small></div></div>
@@ -252,10 +279,10 @@ function App() {
    <Range value={range} options={Object.keys(RANGE) as Timeframe[]} onChange={v=>{setRange(v);setSelected(null)}} label="Timeframe"/>
   </div>
   <div className={'stream '+(isCrypto?'stream-crypto':'stream-equity')} data-session={session}
-   aria-label={session+(live?' · Private live research.':empirical?' · Empirical research, not live.':' market regime. Simulated replay; live APIs disconnected.')}><i/><div><b>{session}</b><small>{live?("Market "+live.sources.market.status+" · News "+live.sources.news.status):empirical?(archive?"Empirical study · historical":loadError?"Archive unavailable":"Loading archive…"):"Simulated replay · APIs offline"}</small></div></div>
+   aria-label={session+(live?' · Private live research.':derived?' · Public derived metrics.':empirical?' · Empirical research, not live.':' market regime. Simulated replay; live APIs disconnected.')}><i/><div><b>{session}</b><small>{live?("Market "+live.sources.market.status+" · News "+live.sources.news.status):derived?"Derived metrics · 30m schedule":empirical?(archive?"Empirical study · historical":loadError?"Archive unavailable":"Loading archive…"):"Simulated replay · APIs offline"}</small></div></div>
  </div></header>
  <main className="shell">
-  <div className="workspace-heading"><div><div className="breadcrumb">WORKSPACE <span>/</span> SOCIAL SENTIMENT</div><h1>Market Pulse</h1></div><div className="workspace-meta"><span className={isCrypto?'market-crypto':'market-equity'}>{asset.market.toUpperCase()}</span>{empirical&&!archive&&!live?<span>{loadError?"Archive unavailable":"Loading archive…"}</span>:<time dateTime={new Date(asOf).toISOString()}>{dayFmt.format(asOf)} {new Date(asOf).getUTCFullYear()} · {markTime(asOf)} UTC</time>}</div></div>
+  <div className="workspace-heading"><div><div className="breadcrumb">WORKSPACE <span>/</span> SOCIAL SENTIMENT</div><h1>Market Pulse</h1></div><div className="workspace-meta"><span className={isCrypto?'market-crypto':'market-equity'}>{asset.market.toUpperCase()}</span>{empirical&&!archive&&!live&&!derived?<span>{loadError?"Archive unavailable":"Loading archive…"}</span>:<time dateTime={new Date(asOf).toISOString()}>{dayFmt.format(asOf)} {new Date(asOf).getUTCFullYear()} · {markTime(asOf)} UTC</time>}</div></div>
   <section className="metrics" aria-label="Sentiment metrics">
    <Metric index="01" title="Sentiment index" Icon={Activity} aside={index!==null&&<Gauge value={index}/>} foot={range+' window · '+stance} hint={live?"First-seen news sentiment in completed hourly buckets; 50 neutral.":empirical?"Clean archive weighted sentiment; 50 neutral.":"Synthetic aggregate on a 0–100 scale; 50 is neutral."}><strong>{index?.toFixed(1)??'—'}</strong><span className="suffix"> / 100</span></Metric>
    <Metric index="02" title="Sentiment momentum" Icon={ChartNoAxesCombined} aside={<Spark rows={rows} value={momentum??0}/>} foot="EMA 1h − EMA 24h" hint="EMA spans 1h and 24h, rescaled to the selected chart resolution."><strong className={(momentum??0)>=0?'up':'down'}>{signed(momentum)}</strong><span className="suffix"> pts</span></Metric>
@@ -263,22 +290,22 @@ function App() {
    <Metric index="04" title="Bot / spam filtered" Icon={ShieldCheck}
     aside={<button type="button" className="filter-switch" role="switch" aria-checked={empirical||filterSpam} disabled={empirical} aria-label="Bot/spam filter"
       onClick={()=>{setFilterSpam(v=>!v);setSelected(null)}}><span>{empirical?'ON':filterSpam?'ON':'OFF'}</span><i/></button>}
-    foot={live?num.format(live.stats.filtered_or_duplicate)+" / "+num.format(live.stats.raw_seen)+" · collected sample":empirical?(archive?num.format(archive.dataset.filtered_count)+' / '+num.format(archive.dataset.total_raw_posts)+' · full archive':'Archive not loaded'):filterSpam?num.format(discarded??0)+' / '+num.format(total??0)+' posts · '+range:num.format(flagged??0)+' flagged · filter off'}
-    hint={live?"Duplicate repeats and spam removed; no bot identity inference.":empirical?"Frozen archive spam/dedup statistics; cannot rerun raw posts.":"Flag posts with more than three cashtags or low credibility."}><strong>{filtered?.toFixed(1)??"—"}</strong><span className="suffix"> %</span></Metric>
+    foot={derived?"Filtered share · collected sample":live?num.format(live.stats.filtered_or_duplicate)+" / "+num.format(live.stats.raw_seen)+" · collected sample":empirical?(archive?num.format(archive.dataset.filtered_count)+' / '+num.format(archive.dataset.total_raw_posts)+' · full archive':'Archive not loaded'):filterSpam?num.format(discarded??0)+' / '+num.format(total??0)+' posts · '+range:num.format(flagged??0)+' flagged · filter off'}
+    hint={derived?"Aggregate filtered ratio; raw counts private.":live?"Duplicate repeats and spam removed; no bot identity inference.":empirical?"Frozen archive spam/dedup statistics; cannot rerun raw posts.":"Flag posts with more than three cashtags or low credibility."}><strong>{filtered?.toFixed(1)??"—"}</strong><span className="suffix"> %</span></Metric>
   </section>
   <SignalForecast forecast={forecast} horizon={horizon} window={range} target={target}
-   regularQuote={q?q.market_window_status!=="outside_regular_session":hasPriceAtClose(asset.market,target)} spamEnabled={empirical||filterSpam} onHorizon={setHorizon} empirical={empirical} unavailable={!!live||(empirical&&!archive)} unavailableReason={live?"Live headline NLP · price forecast not validated":undefined} entryThreshold={q?.policy_threshold} exitThreshold={q?.exit_policy_threshold}/>
+   regularQuote={q?q.market_window_status!=="outside_regular_session":hasPriceAtClose(asset.market,target)} spamEnabled={empirical||filterSpam} onHorizon={setHorizon} empirical={empirical} unavailable={!!live||derived||(empirical&&!archive)} unavailableReason={live||derived?"Live headline NLP · price forecast not validated":undefined} entryThreshold={q?.policy_threshold} exitThreshold={q?.exit_policy_threshold}/>
   <section className="desk" aria-label="Sentiment workspace">
    <Timeline asset={asset} range={range} data={report} visible={highlights} selected={selected}
-    eventFrame={selected?features?.chartEvent.get(selected.time):undefined} onClear={clearFocus} empirical={empirical} indexed={!live&&archive?.price_unit==="index_base_100"} liveQuote={live?.market_quote}/>
-   {live&&liveView?<LiveFeed headlines={liveView.headlines} status={live.sources.news.status.replaceAll("_"," ")+(live.sources.news.last_success?" · collected "+dayFmt.format(new Date(live.sources.news.last_success))+" "+markTime(Date.parse(live.sources.news.last_success))+" UTC":"")} tag={keyword} onClearTag={()=>setKeyword(null)}/>:<Feed visible={visible} platform={platform} setPlatform={v=>{setPlatform(v);setSelected(null)}}
+    eventFrame={selected?features?.chartEvent.get(selected.time):undefined} onClear={clearFocus} empirical={empirical} indexed={derived||(!live&&archive?.price_unit==="index_base_100")} liveQuote={live?.market_quote}/>
+   {live&&liveView?<LiveFeed headlines={liveView.headlines} status={live.sources.news.status.replaceAll("_"," ")+(live.sources.news.last_success?" · collected "+dayFmt.format(new Date(live.sources.news.last_success))+" "+markTime(Date.parse(live.sources.news.last_success))+" UTC":"")} tag={keyword} onClearTag={()=>setKeyword(null)}/>:publicView?<TelemetryFeed catalysts={publicView.catalysts} tag={keyword} onClearTag={()=>setKeyword(null)}/>:<Feed visible={visible} platform={platform} setPlatform={v=>{setPlatform(v);setSelected(null)}}
     tag={keyword} onClearTag={()=>{setKeyword(null);setSelected(null)}} selected={selected}
     onSelect={(e,from)=>{selectedFrom.current=from;setSelected(selected?.id===e.id?null:e)}} empirical={empirical}/>}
   </section>
   <Heat themes={report.themes} total={report.active} range={range} selected={keyword}
-   onTag={tag=>{setKeyword(tag===keyword?null:tag);setSelected(null)}} empirical={empirical&&!live}/>
-  <footer><div>{live?<><b>{session}</b> · Personal-use snapshot. Completed hourly bars; price model not validated on news feed. {live.fear_greed&&<><a href={live.fear_greed.url} target="_blank" rel="noopener noreferrer">Alternative.me Bitcoin Fear &amp; Greed</a>: {live.fear_greed.value}/100 · {live.fear_greed.classification} · daily.</>}</>:empirical?<><b>{archive?"EMPIRICAL STUDY (FROZEN ARCHIVE)":"EMPIRICAL ARCHIVE UNAVAILABLE"}</b> {archive?.price_unit==="index_base_100"?"Derived price index and research metrics; historical, not live.":"Historical aggregate research; not live."}</>:<><b>DEMO DATA</b> No empirical archive for this asset. Seeded simulation, APIs offline.</>}</div>
-   <div>{isHostedPages()&&<button className="research-link" type="button" onClick={()=>{if(cloudKey){setCloudKey(null);setLiveLoaded(null)}else{setUnlockError("");setUnlockOpen(true)}}}>{cloudKey?"Lock private live":"Unlock private live"}</button>} <button className="research-link" type="button" aria-haspopup="dialog" onClick={()=>setResearchOpen(true)}>Historical research <ExternalLink size={13}/></button></div></footer>
+   onTag={tag=>{setKeyword(tag===keyword?null:tag);setSelected(null)}} empirical={empirical&&!live&&!derived}/>
+  <footer><div>{live?<><b>{session}</b> · Personal-use snapshot. Completed hourly bars; price model not validated on news feed. {live.fear_greed&&<><a href={live.fear_greed.url} target="_blank" rel="noopener noreferrer">Alternative.me Bitcoin Fear &amp; Greed</a>: {live.fear_greed.value}/100 · {live.fear_greed.classification} · daily.</>}</>:derived?<><b>LIVE TELEMETRY (DERIVED METRICS)</b> · {publicFresh==='live_stale'?"Stale snapshot":publicFresh==='live_degraded'?"Limited sources":"Sampled data"}. Price index base 100 · {publicStatus?.metrics?.price_index_base_at!=null?new Date(publicStatus.metrics.price_index_base_at).toISOString():"no quote"}. Live probability not validated.</>:empirical?<><b>{archive?"EMPIRICAL STUDY (FROZEN ARCHIVE)":"EMPIRICAL ARCHIVE UNAVAILABLE"}</b> {archive?.price_unit==="index_base_100"?"Derived price index and research metrics; historical, not live.":"Historical aggregate research; not live."}</>:<><b>DEMO DATA</b> No empirical archive for this asset. Seeded simulation, APIs offline.</>}</div>
+   <div>{!live&&!derived&&publicStatus&&<span title="Pipeline heartbeat only; displayed chart and research are frozen historical data"><b>{publicFresh==='live_stale'?'CLOUD TELEMETRY STALE':'CLOUD TELEMETRY (STATUS ONLY)'}</b> · {dayFmt.format(new Date(publicStatus.generated_at))} {markTime(Date.parse(publicStatus.generated_at))} UTC · {publicFresh==='live_degraded'?'limited':publicFresh==='live_stale'?'stale':'refreshed'} · derived metrics require source rights. </span>}{isHostedPages()&&<button className="research-link" type="button" onClick={()=>{if(cloudKey){setCloudKey(null);setLiveLoaded(null)}else{setUnlockError("");setUnlockOpen(true)}}}>{cloudKey?"Lock private live":"Unlock private live"}</button>} <button className="research-link" type="button" aria-haspopup="dialog" onClick={()=>setResearchOpen(true)}>Historical research <ExternalLink size={13}/></button></div></footer>
   <details className="method"><summary><CircleHelp size={14}/> Metric definitions</summary><p>{live?"Live: first-seen headlines; startup backlog is display-only. Volume Z requires 168 observed hours; source delays and gaps are not zero volume. Historical research is separate.":empirical?"Archive: weighted sentiment, previous 168-hour volume baseline, calibrated frozen XGBoost. No post-level feed or spam-toggle recalculation survives aggregation.":"Index: mean score of included posts in the selected window. Momentum: EMA 1h minus EMA 24h at the selected bucket resolution, warmed up on earlier data. Volume Z-score: latest hour versus matching UTC hours on the previous seven days using sample standard deviation. The bot filter removes posts with more than three cashtags or credibility below 0.35. Source and keyword filters change the feed and chart event highlights, not aggregate KPIs. Confidence and credibility are simulated."}</p></details>
   <dialog ref={unlockDialog} className="research-dialog" onClose={()=>{setUnlockOpen(false);setUnlockInput('');setUnlockError('')}}>
    <div className="dialog-content"><h2>Private cloud live</h2><p>Enter the private live encryption key. It stays in this browser tab and is never sent to GitHub or any API.</p>
