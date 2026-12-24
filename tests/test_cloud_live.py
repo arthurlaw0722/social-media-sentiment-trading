@@ -82,3 +82,20 @@ def test_full_state_restore_and_seal_public(tmp_path):
 def test_no_partial_publication(tmp_path):
     with pytest.raises(FileNotFoundError):c.publish(tmp_path,tmp_path/"public",os.urandom(32))
     assert not (tmp_path/"public").exists()
+
+def test_stale_fallback_reencrypts_without_refreshing_timestamp(tmp_path):
+    from datetime import timedelta
+    old=NOW-pd.Timedelta(hours=4)
+    state=tmp_path/"prior";state.mkdir()
+    status={"name":"test","status":"ok","last_attempt":l.iso(old),"last_success":l.iso(old),"retry_at":None,"partial":0}
+    for asset in c.ASSETS:
+        snap=l.make_snapshot(asset,old,[],[],{},None,{"news":status,"market":status,"fear_greed":None},None,poll_interval=1800)
+        l.write_json(snap,state/f"pulse_live_{asset}.json")
+    dest=tmp_path/"public";key=os.urandom(32)
+    with pytest.raises(ValueError):c.publish(state,dest,key)
+    assert not dest.exists()
+    c.publish(state,dest,key,stale_fallback=True)
+    for asset in c.ASSETS:
+        obj=json.loads((dest/f"pulse_live_{asset}.json").read_text())
+        snap=LiveSnapshot.model_validate_json(gzip.decompress(c.unseal(key,asset,obj)))
+        assert snap.forecast_status=="live_stale" and snap.generated_at==old

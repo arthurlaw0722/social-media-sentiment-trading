@@ -351,6 +351,11 @@ def simulate(data, start, end, probabilities, asset, *, use_volume_gate=True, bu
         actual = row.price_close_at
         price = float(row.close)
         eligible = (decision >= start and actual > decision and decision in probabilities.index)
+        # An immutable live capture may arrive after a short equity closing bar.
+        # Never execute a signal at a quote observed before that signal existed.
+        if eligible and "available_at" in data.columns:
+            observed_at = data.loc[decision, "available_at"]
+            eligible = pd.notna(observed_at) and observed_at < actual
         probability = float(probabilities.loc[decision]) if eligible else np.nan
         z = float(data.loc[decision, "volume_zscore"]) if eligible else np.nan
         if desired_positions is not None:

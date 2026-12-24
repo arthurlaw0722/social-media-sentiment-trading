@@ -70,15 +70,18 @@ def atomic(path,data):
 def encoded(value):return json.dumps(value,separators=(",",":"),allow_nan=False).encode()
 
 
-def publish(root,destination,key):
+def publish(root,destination,key,*,stale_fallback=False):
     # Validate all ten before publishing any site artifact. Never publish raw provider JSON.
     payloads={}
     now=datetime.now(timezone.utc)
     for asset in ASSETS:
         source=root/f"pulse_live_{asset}.json"
         live=LiveSnapshot.model_validate_json(source.read_bytes())
-        if live.asset!=asset or live.generated_at>now or (now-live.generated_at).total_seconds()>4500:
+        if live.asset!=asset or live.generated_at>now or (not stale_fallback and (now-live.generated_at).total_seconds()>4500):
             raise ValueError("Missing, invalid or stale current snapshot for "+asset)
+        if stale_fallback:
+            # Keep original observation timestamps: never pass old data off as fresh.
+            live=live.model_copy(update={"forecast_status":"live_stale"})
         content=gzip.compress(live.model_dump_json().encode(),compresslevel=6)
         payloads[asset]=encoded(seal(key,asset,content))
     for a,data in payloads.items():atomic(destination/f"pulse_live_{a}.json",data)
@@ -120,6 +123,7 @@ def main(argv=None):
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("action",choices=("restore","publish","save"));p.add_argument("--state-dir",type=Path,required=True)
     p.add_argument("--sealed-state",type=Path);p.add_argument("--destination",type=Path)
+    p.add_argument("--stale-fallback",action="store_true",help="Re-seal last-known-good snapshots with original times and explicit stale status")
     args=p.parse_args(argv);os.umask(0o077)
     key=get_key()
     if args.action=="restore":
@@ -132,7 +136,7 @@ def main(argv=None):
         print("State protected")
     else:
         if not args.destination:p.error("--destination required")
-        publish(args.state_dir,args.destination,key)
+        publish(args.state_dir,args.destination,key,stale_fallback=args.stale_fallback)
         print("All 10 snapshots sealed for private browser access")
 
 

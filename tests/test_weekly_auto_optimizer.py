@@ -83,3 +83,15 @@ def test_cold_start_report_separation(tmp_path,monkeypatch):
     assert private["recommendation"]=="HOLD_CHAMPION"
     assert private["assets"]["BTC"]["shadow"]["4"]["status"]=="COLD_START"
     assert not private["production_changed"]
+
+def test_formal_equity_calendar_excludes_weekends_holidays():
+    import exchange_calendars as xcals
+    start=pd.Timestamp("2026-12-27T00:15Z");end=pd.Timestamp("2027-01-24T00:15Z")
+    cal=xcals.get_calendar("XNYS")
+    sessions=cal.sessions_in_range("2026-12-27","2027-01-24")
+    outcomes=pd.DatetimeIndex([cal.session_open(d)+pd.Timedelta(hours=1) for d in sessions])
+    v=w.promotion_calendar("NVDA",start,end,outcomes)
+    assert v["eligible"] and 15<=v["required_days"]<28
+    assert not w.promotion_calendar("NVDA",start,end,outcomes[1:])["eligible"]
+    assert not w.promotion_calendar("BTC",start,end,outcomes)["eligible"]
+    assert w.promotion_calendar("BTC",start,end,pd.date_range(start,periods=28,freq="D"))["eligible"]

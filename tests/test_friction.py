@@ -55,3 +55,14 @@ def test_fresh_data_coverage_rejects_old_archive():
     with pytest.raises(ValueError,match="does not extend"):
         r.validate_fresh_coverage({},pd.Timestamp("2026-04-21",tz="UTC"),q.FROZEN_ARCHIVE_END,
                                   {"archive_latest_available":q.FROZEN_ARCHIVE_END.isoformat()},plan)
+
+def test_live_capture_cannot_fill_before_actual_availability():
+    idx=pd.date_range("2026-12-24 13:00",periods=6,freq="h",tz="UTC")
+    df=pd.DataFrame({"close":np.arange(100,106,dtype=float),"price_close_at":idx-pd.Timedelta(minutes=30),
+                     "volume_zscore":2.,"available_at":idx+pd.Timedelta(minutes=45)},index=idx)
+    p=pd.Series(.95,index=idx)
+    delayed=q.simulate(df,idx[0],idx[-1],p,"NVDA",desired_positions=p>.85)
+    assert delayed["metrics"]["total_trades"]==0
+    df["available_at"]=idx+pd.Timedelta(minutes=15)
+    timely=q.simulate(df,idx[0],idx[-1],p,"NVDA",desired_positions=p>.85)
+    assert timely["metrics"]["total_trades"]==1

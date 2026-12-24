@@ -13,6 +13,10 @@ on:
       - 'requirements-live.txt'
       - 'cloud_live.py'
       - 'live_ingestion.py'
+      - 'shadow_capture.py'
+      - 'live_contract.py'
+      - 'release_checks.py'
+      - 'nlp_pipeline.py'
 permissions:
   contents: read
 concurrency:
@@ -25,6 +29,7 @@ jobs:
     timeout-minutes: 25
     outputs:
       pages_artifact: ${{ steps.pages_name.outputs.name }}
+      release_manifest: ${{ steps.release_manifest.outputs.manifest }}
     permissions:
       contents: read
       pages: read
@@ -35,6 +40,10 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+      - name: Require workflow-based Pages deployment
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python release_checks.py check-source
       - name: Set isolated runner paths
         shell: bash
         run: |
@@ -66,6 +75,11 @@ jobs:
         run: |
           python -m pip install 'torch==2.9.1+cpu' --index-url https://download.pytorch.org/whl/cpu
           python -m pip install -r requirements-live.txt
+      - name: Regression gate for code-triggered deployment
+        if: github.event_name == 'push'
+        run: |
+          python -m pip install pytest==9.2.0
+          python -m pytest -q tests/test_release_checks.py tests/test_cloud_live.py tests/test_open_live.py tests/test_public_telemetry.py tests/test_live_ingestion.py
       - name: Refresh independent public open-source telemetry
         id: open_refresh
         env:
@@ -97,11 +111,21 @@ jobs:
           python cloud_live.py publish --state-dir "$PULSE_PRIVATE_STATE" --destination docs/data
           python cloud_live.py save --state-dir "$PULSE_PRIVATE_STATE" --sealed-state "$PULSE_SEALED_STATE"
           rm -rf "$PULSE_PRIVATE_STATE"
-      - name: Report private vault failure separately
+      - name: Recover last-known-good encrypted vault after private refresh failure
         if: steps.private_refresh.outcome != 'success'
+        env:
+          PULSE_LIVE_KEY: ${{ secrets.PULSE_LIVE_KEY }}
         run: |
-          echo "::warning::Private vault refresh failed; publishing independent public telemetry only."
-          rm -f docs/data/pulse_live_*.json
+          set -euo pipefail
+          echo "::warning::Private refresh failed; restoring last-known-good vault with stale status."
+          umask 077
+          fallback="$(mktemp -d)"
+          trap 'rm -rf "$fallback"' EXIT
+          test -s "$PULSE_SEALED_STATE"
+          python cloud_live.py restore --state-dir "$fallback" --sealed-state "$PULSE_SEALED_STATE"
+          python cloud_live.py publish --state-dir "$fallback" --destination docs/data --stale-fallback
+          # If recovery fails, stop the deploy and preserve the previous site.
+
       - name: Save encrypted worker state only
         if: steps.private_refresh.outcome == 'success'
         uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
@@ -116,7 +140,7 @@ jobs:
           from public_telemetry import OpenTelemetry
           expected={"BTC","ETH","SOL","BNB","XRP","NVDA","TSLA","AAPL","MSFT","AMD"}
           paths=list(Path("docs/data").glob("pulse_live_*.json"))
-          assert len(paths) in (0,10)
+          assert len(paths)==10
           for p in paths:
               v=json.loads(p.read_bytes())
               assert set(v)=={"schema_version","kind","encoding","nonce","ciphertext"}
@@ -131,6 +155,9 @@ jobs:
           assert not list(Path("docs").rglob("*.sqlite3*"))
           assert not list(Path("docs").rglob(".env"))
           PY
+      - name: Record exact release manifest
+        id: release_manifest
+        run: python release_checks.py manifest --root docs
       - name: Configure Pages
         uses: actions/configure-pages@983d7736d9b0ae728b81ab479565c72886d7745b # v5
       - name: Name deployment artifact for this build attempt
@@ -146,14 +173,23 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     permissions:
+      contents: read
       pages: write
       id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
       - name: Deploy refreshed Pages artifact
         id: deployment
         uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4
         with:
           artifact_name: ${{ needs.build.outputs.pages_artifact }}
+      - name: Verify deployed public and encrypted files match the release
+        env:
+          RELEASE_MANIFEST: ${{ needs.build.outputs.release_manifest }}
+          PAGES_URL: ${{ steps.deployment.outputs.page_url }}
+        run: python release_checks.py verify

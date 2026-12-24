@@ -39,6 +39,8 @@ MIN_OBSERVED_HOURS=48
 MIN_OOS=30
 EVIDENCE_DAYS=56
 MIN_PROMOTION_DAYS=28
+MIN_EQUITY_SESSIONS=15
+PROMOTION_PROTOCOL="calendar-v2-before-first-holdout"
 MIN_PROMOTION_OUTCOMES=100
 MIN_PROMOTION_TRADES=10
 BLOCK_DAYS=7
@@ -354,6 +356,26 @@ def paired_bootstrap(target,champion,challenger,champion_days,challenger_days,*,
     return {"status":"DESCRIPTIVE_PAIRED_BLOCK_BOOTSTRAP","days":len(calendar),"block_days":BLOCK_DAYS,"repetitions":repetitions,
         "auc_ci95":ci(aucs),"log_loss_ci95":ci(losses),"net_return_ci95":ci(nets),"net_return_p":(1+sum(x<=0 for x in nets))/(len(nets)+1)}
 
+def promotion_calendar(asset, start, end, outcomes):
+    """Pre-declared, prospective-only 28-calendar-day coverage gate.
+    Crypto requires >=28 outcome dates. Equities must cover every scheduled
+    XNYS session in the block (holidays and weekends are not missing data).
+    """
+    observed=pd.DatetimeIndex(outcomes).tz_convert("UTC").normalize().unique()
+    if asset in nlp.CRYPTO_ASSETS:
+        return {"eligible":len(observed)>=MIN_PROMOTION_DAYS,
+                "observed_days":len(observed),"required_days":MIN_PROMOTION_DAYS,
+                "calendar":"UTC"}
+    import exchange_calendars as xcals
+    cal=xcals.get_calendar("XNYS")
+    sessions=cal.sessions_in_range(start.normalize().tz_localize(None),end.normalize().tz_localize(None))
+    expected={pd.Timestamp(d).date() for d in sessions
+              if cal.session_open(d)>=start and cal.session_close(d)<=end}
+    seen={d.date() for d in observed}&expected
+    return {"eligible":len(expected)>=MIN_EQUITY_SESSIONS and seen==expected,
+            "observed_days":len(seen),"required_days":len(expected),"calendar":"XNYS"}
+
+
 def evaluate_challengers(history,live,asset,h,now):
     """Evaluate fresh point-in-time outcomes only, never tune on historical OOS."""
     if history.empty or live.empty:
@@ -398,6 +420,7 @@ def evaluate_challengers(history,live,asset,h,now):
         result[name]={"metrics":metrics,"backtest":b["metrics"],"policy":POLICIES[name],
                       "weekly":{"metrics":weekly,"net_return_pct":weekly_net,"completed_outcomes":len(recent)}}
     base=result["Champion"];recs=[]
+    calendar=promotion_calendar(asset,start,now,common.index)
     days=(common.index.max().floor("D")-common.index.min().floor("D")).days+1
     for name in tuple(POLICIES)[1:]:
         v=result[name];m=v["metrics"];bm=base["metrics"]
@@ -406,8 +429,7 @@ def evaluate_challengers(history,live,asset,h,now):
                     "net_return_pct_points":v["backtest"]["total_return_pct"]-base["backtest"]["total_return_pct"]}
         v["paired_bootstrap"]=paired_bootstrap(common.target,sig["Champion"],sig[name],curves["Champion"],curves[name])
         b=v["paired_bootstrap"];ci=b["net_return_ci95"];p=b["net_return_p"]
-        distinct_days=int(common.index.floor("D").nunique())
-        qualifies=(scheduled and days>=MIN_PROMOTION_DAYS and distinct_days>=MIN_PROMOTION_DAYS and len(common)>=MIN_PROMOTION_OUTCOMES
+        qualifies=(scheduled and calendar["eligible"] and len(common)>=MIN_PROMOTION_OUTCOMES
              and min(v["backtest"]["total_trades"],base["backtest"]["total_trades"])>=MIN_PROMOTION_TRADES
              and ci is not None and ci[0]>0 and p is not None and p<=ALPHA and v["delta"]["net_return_pct_points"]>0
              and v["delta"]["log_loss"]<=0 and v["delta"]["roc_auc"] is not None and v["delta"]["roc_auc"]>=0)
@@ -415,7 +437,7 @@ def evaluate_challengers(history,live,asset,h,now):
         if qualifies:recs.append(name)
     return {"status":"SHADOW_OOS","recommendation":"PROMOTE" if recs else "HOLD_CHAMPION","promotion_candidates":recs,
         "oos_n":len(common),"days":days,"evidence_start":stamp(begin),"evidence_end":stamp(end),"folds":folds,
-        "familywise_alpha":ALPHA,"formal_promotion_window":scheduled,"candidates":result,"production_changed":False,
+        "familywise_alpha":ALPHA,"formal_promotion_window":scheduled,"promotion_calendar":calendar,"promotion_protocol":PROMOTION_PROTOCOL,"candidates":result,"production_changed":False,
         "scope":"Retrospective replay of immutable first-seen live captures; not production forecasts or real orders."}
 
 def blank_state():
@@ -521,7 +543,7 @@ def public_report_markdown(report):
       "","## Shadow protocol","","| Candidate | Entry | Exit | Half-life | Extreme volatility exclusion |","|---|---:|---:|---:|---|"]
     for name,s in POLICIES.items():lines.append(f"| {name} | Q{100*s['entry']:.0f} | Q{100*s['exit']:.0f} | {s['half_life']}h | {'Yes' if s['regime_filter'] else 'No'} |")
     lines+=["","Private-source drift, price outcomes, and challenger deltas are restricted-derived data and therefore encrypted in the private report. The public report never contains Finnhub/Yahoo/Binance-derived statistics, exact quotes or news text. Public production directional accuracy, calibrated live returns and training-reference PSI are not claimed.",
-       "", "Minimum 48 adequately observed live hours, 30 matched outcomes for exploratory shadow scoring; at least 28 distinct outcome days, 100 outcomes, 10 trades per policy, seven-day paired blocks and familywise-adjusted evidence for a promotion recommendation. Formal promotion reviews occur only on fixed, nonoverlapping 28-day windows beginning 2027-01-24; other weekly reports are descriptive. Promotion is a human decision; no automated deployment of weights."]
+       "", "Minimum 48 adequately observed live hours, 30 matched outcomes for exploratory shadow scoring; at least 28 distinct UTC outcome days for crypto or every scheduled XNYS session (minimum 15) in the 28-day block for equities, 100 outcomes, 10 trades per policy, seven-day paired blocks and familywise-adjusted evidence for a promotion recommendation. Formal promotion reviews occur only on fixed, nonoverlapping 28-day windows beginning 2027-01-24; other weekly reports are descriptive. Promotion is a human decision; no automated deployment of weights."]
     return "\n".join(lines)+"\n"
 
 def private_markdown(report):

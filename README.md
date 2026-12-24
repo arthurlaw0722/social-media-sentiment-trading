@@ -10,6 +10,7 @@
 - [Historical research workbench](https://arthurlaw0722.github.io/social-media-sentiment-trading/research.html) — earlier interactive research preview
 - [BTC research case](BTC_CASE.md) — original historical ablation study
 - [Web architecture and data contract](WEB_PREVIEW.md) — web architecture and data format
+- [Release and regression checks](RELEASE_CHECKS.md) — verification and outage handling
 
 Market Pulse investigates whether financial sentiment adds predictive value beyond market data, using CryptoBERT and FinBERT, cost-aware out-of-sample backtesting, and a governed shadow-model evaluation workflow. Public live telemetry uses independently sourced, derived metrics; private data requires the owner's vault key. Live forecast probabilities remain unavailable until prospectively validated. The platform does not place orders or provide investment advice.
 
