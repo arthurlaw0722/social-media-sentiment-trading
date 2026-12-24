@@ -8,6 +8,9 @@ on:
     paths:
       - 'docs/**'
       - '.github/workflows/live_pulse.yml'
+      - 'public_telemetry.py'
+      - 'cloud_live.py'
+      - 'live_ingestion.py'
 permissions:
   contents: read
 concurrency:
@@ -46,8 +49,8 @@ jobs:
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ${{ env.PULSE_SEALED_STATE }}
-          key: pulse-private-state-v1-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: pulse-private-state-v1-
+          key: pulse-private-state-v2-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: pulse-private-state-v2-
       - name: Install CPU runtime
         run: |
           python -m pip install 'torch==2.9.1+cpu' --index-url https://download.pytorch.org/whl/cpu
@@ -56,6 +59,8 @@ jobs:
         env:
           FINNHUB_API_KEY: ${{ secrets.FINNHUB_API_KEY }}
           PULSE_LIVE_KEY: ${{ secrets.PULSE_LIVE_KEY }}
+          PUBLIC_DERIVED_METRICS_AUTHORIZED: ${{ vars.PUBLIC_DERIVED_METRICS_AUTHORIZED }}
+          RSS_PROCESSING_AUTHORIZED: ${{ vars.RSS_PROCESSING_AUTHORIZED }}
         shell: bash
         run: |
           set -euo pipefail
@@ -71,12 +76,16 @@ jobs:
         uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ${{ env.PULSE_SEALED_STATE }}
-          key: pulse-private-state-v1-${{ github.run_id }}-${{ github.run_attempt }}
-      - name: Ensure no unsealed live data enters Pages
+          key: pulse-private-state-v2-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Validate public projection and encrypted vault
+        env:
+          PUBLIC_DERIVED_METRICS_AUTHORIZED: ${{ vars.PUBLIC_DERIVED_METRICS_AUTHORIZED }}
         run: |
           python - <<'PY'
           import json
           from pathlib import Path
+          from public_telemetry import PublicTelemetry
+          import os
           expected={"BTC","ETH","SOL","BNB","XRP","NVDA","TSLA","AAPL","MSFT","AMD"}
           paths=list(Path("docs/data").glob("pulse_live_*.json"))
           assert len(paths)==10
@@ -85,6 +94,13 @@ jobs:
               assert set(v)=={"schema_version","kind","encoding","nonce","ciphertext"}
               assert v["schema_version"]=="pulse.live.sealed.v1" and v["encoding"]=="gzip"
               assert v["kind"]==p.stem.removeprefix("pulse_live_") and v["kind"] in expected
+          public=list(Path("docs/data").glob("pulse_telemetry_*.json"))
+          assert len(public)==10
+          for p in public:
+              v=PublicTelemetry.model_validate_json(p.read_bytes())
+              assert v.asset==p.stem.removeprefix("pulse_telemetry_") and v.asset in expected
+              if os.environ.get("PUBLIC_DERIVED_METRICS_AUTHORIZED") != "true":
+                  assert v.visibility=="status_only" and v.metrics is None
           assert not list(Path("docs").rglob("*.sqlite3*"))
           assert not list(Path("docs").rglob(".env"))
           PY
