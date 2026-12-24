@@ -243,3 +243,5 @@ data/.live.lock
 
 # Hosted build output is deployed as a Pages artifact, not committed
 docs/data/pulse_live_*.json
+
+docs/data/pulse_telemetry_*.json
