@@ -1,6 +1,6 @@
 # Market Pulse | Weekly AI optimization audit
 
-Audit as of **2026-12-24T10:53:31.911681+00:00 UTC** · scheduled Sundays 00:15 UTC · shadow-only, no model updates.
+Audit as of **2026-12-24T11:36:50.981313+00:00 UTC** · scheduled Sundays 00:15 UTC · shadow-only, no model updates.
 
 **Governance: HOLD_CHAMPION** · no trading or production weight changes.
 
@@ -8,16 +8,16 @@ Audit as of **2026-12-24T10:53:31.911681+00:00 UTC** · scheduled Sundays 00:15 
 
 | Asset | Sampled hours | Fully observed hours | Sentiment hours | Mean | SD | Diagnostics |
 |---|---:|---:|---:|---:|---:|---|
-| BTC | 1 | 0 / 168 | 0 | — | — | COLD_START |
-| ETH | 1 | 0 / 168 | 0 | — | — | COLD_START |
-| SOL | 1 | 0 / 168 | 0 | — | — | COLD_START |
-| BNB | 1 | 0 / 168 | 0 | — | — | COLD_START |
-| XRP | 1 | 0 / 168 | 0 | — | — | COLD_START |
-| NVDA | 1 | 0 / 168 | 0 | — | — | COLD_START |
-| TSLA | 1 | 0 / 168 | 0 | — | — | COLD_START |
-| AAPL | 1 | 0 / 168 | 0 | — | — | COLD_START |
-| MSFT | 1 | 0 / 168 | 0 | — | — | COLD_START |
-| AMD | 1 | 0 / 168 | 0 | — | — | COLD_START |
+| BTC | 2 | 0 / 168 | 1 | 77.73 | — | COLD_START |
+| ETH | 2 | 0 / 168 | 0 | — | — | COLD_START |
+| SOL | 2 | 0 / 168 | 0 | — | — | COLD_START |
+| BNB | 2 | 0 / 168 | 0 | — | — | COLD_START |
+| XRP | 2 | 0 / 168 | 0 | — | — | COLD_START |
+| NVDA | 2 | 0 / 168 | 0 | — | — | COLD_START |
+| TSLA | 2 | 0 / 168 | 0 | — | — | COLD_START |
+| AAPL | 2 | 0 / 168 | 0 | — | — | COLD_START |
+| MSFT | 2 | 0 / 168 | 0 | — | — | COLD_START |
+| AMD | 2 | 0 / 168 | 0 | — | — | COLD_START |
 
 A successful partial GDELT sample is not full hourly coverage. Blank statistics mean insufficient observations. Data coverage is not market-wide silence.
 Sources: [GDELT Project](https://www.gdeltproject.org/) and [Alternative.me](https://alternative.me/crypto/api/).
@@ -60,4 +60,4 @@ Historical aggregate benchmarks are descriptive only. Already-inspected OOS is n
 
 Private-source drift, price outcomes, and challenger deltas are restricted-derived data and therefore encrypted in the private report. The public report never contains Finnhub/Yahoo/Binance-derived statistics, exact quotes or news text. Public production directional accuracy, calibrated live returns and training-reference PSI are not claimed.
 
-Minimum 48 adequately observed live hours, 30 matched outcomes for exploratory shadow scoring; at least 28 distinct outcome days, 100 outcomes, 10 trades per policy, seven-day paired blocks and familywise-adjusted evidence for a promotion recommendation. Formal promotion reviews occur only on fixed, nonoverlapping 28-day windows beginning 2027-01-24; other weekly reports are descriptive. Promotion is a human decision; no automated deployment of weights.
+Minimum 48 adequately observed live hours, 30 matched outcomes for exploratory shadow scoring; at least 28 distinct UTC outcome days for crypto or every scheduled XNYS session (minimum 15) in the 28-day block for equities, 100 outcomes, 10 trades per policy, seven-day paired blocks and familywise-adjusted evidence for a promotion recommendation. Formal promotion reviews occur only on fixed, nonoverlapping 28-day windows beginning 2027-01-24; other weekly reports are descriptive. Promotion is a human decision; no automated deployment of weights.
