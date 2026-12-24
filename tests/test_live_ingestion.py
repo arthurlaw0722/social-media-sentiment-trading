@@ -61,10 +61,10 @@ def test_dedup_startup_votes_and_observed_hour(tmp_path):
     assert s.items("BTC")[1]["eligible"]==1 and s.items("BTC")[1]["score"]==-.95
     s.close()
 
-def test_missing_credentials_fallback_error_is_degraded(tmp_path):
+def test_missing_credentials_no_unauthorized_rss(tmp_path):
     s=State(tmp_path)
     def response(req):
-        if req.url.host!="api.alternative.me":return httpx.Response(503)
+        assert req.url.host=="api.alternative.me", "unauthorized RSS must not be fetched"
         return httpx.Response(200,json={"data":[{"value":"40","timestamp":str(int((NOW-pd.Timedelta(hours=1)).timestamp())),"value_classification":"Fear"}]})
     with httpx.Client(transport=httpx.MockTransport(response)) as c:
         assert cycle(("BTC","NVDA"),tmp_path,s,Settings(None),c,lambda *_:pytest.fail("unexpected inference"),market_fetch=quote,now=NOW)==0
