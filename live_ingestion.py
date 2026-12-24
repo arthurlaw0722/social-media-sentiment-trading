@@ -56,11 +56,12 @@ class ProviderError(Exception):
 @dataclass(frozen=True)
 class Settings:
     finnhub: str | None
+    authorized_rss: tuple[str,...] = ()
 
     @classmethod
     def load(cls, env_file):
         load_dotenv(env_file, override=False, interpolate=False)
-        return cls(os.getenv("FINNHUB_API_KEY") or None)
+        return cls(os.getenv("FINNHUB_API_KEY") or None, tuple(p for p in RSS_FEEDS if p in os.getenv("RSS_PROCESSING_AUTHORIZED","").split(",")))
 
 
 def get_json(client, url, *, params=None, headers=None, attempts=3):
@@ -491,8 +492,8 @@ def cycle(assets,root,state,settings,client,predict,*,market_fetch=market_data,n
         fallback_ok=False;fallback_attempted=False
         used_sources=set()
         if fallback_assets:
-            for provider in RSS_FEEDS:
-                if not due(provider,240):continue
+            for provider in settings.authorized_rss:
+                if provider not in RSS_FEEDS or not due(provider,240):continue
                 fallback_attempted=True
                 try:
                     data=rss_posts(client,provider,fallback_assets,now)
@@ -521,7 +522,7 @@ def cycle(assets,root,state,settings,client,predict,*,market_fetch=market_data,n
                 with state.db:state.record_poll(a,now,status if status!="ok" else "poll_skipped")
             status=state.get_provider(name).copy()
             status["cadence_seconds"]=poll_interval
-            status["latency"]="Finnhub crypto news; CoinDesk/Cointelegraph RSS fallback; sampled, not a real-time SLA"
+            status["latency"]="Finnhub crypto news; RSS only where explicitly authorized; sampled, not a real-time SLA"
             status["contributors"]=(["finnhub_crypto"] if primary_ok else [])+sorted(used_sources if a in fallback_assets else set())
             statuses[a]=status
     for a in equities:
