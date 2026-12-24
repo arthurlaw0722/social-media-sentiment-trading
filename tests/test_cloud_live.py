@@ -41,7 +41,7 @@ def test_ten_assets_with_primary_and_fallback(tmp_path):
         return httpx.Response(200,json={"data":[{"value":"45","timestamp":str(int(NOW.timestamp())),"value_classification":"Fear"}]})
     state=l.State(tmp_path)
     with httpx.Client(transport=httpx.MockTransport(answer)) as client:
-        assert l.cycle(tuple(c.ASSETS),tmp_path,state,l.Settings("test-token"),client,lambda a,t:np.full(len(t),.2),market_fetch=quote,now=NOW,poll_interval=1800)==0
+        assert l.cycle(tuple(c.ASSETS),tmp_path,state,l.Settings("test-token",tuple(l.RSS_FEEDS)),client,lambda a,t:np.full(len(t),.2),market_fetch=quote,now=NOW,poll_interval=1800)==0
     state.close()
     for a in c.ASSETS:
         snap=LiveSnapshot.model_validate_json((tmp_path/f"pulse_live_{a}.json").read_bytes())
