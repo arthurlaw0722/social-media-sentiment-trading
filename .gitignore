@@ -245,3 +245,7 @@ data/.live.lock
 docs/data/pulse_live_*.json
 
 docs/data/pulse_telemetry_*.json
+
+data/shadow_observations.json
+data/weekly_audit_private.json
+data/weekly_audit_state.json

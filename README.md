@@ -156,3 +156,7 @@ Batch outputs include paired schema-valid `pulse_real_ASSET.json` and `pulse_out
 ## Personal-use live ingestion and cloud updates
 
 [Setup guide](LIVE_INGESTION.md). Finnhub Crypto News replaces CryptoPanic; publisher RSS fallback requires express automated-processing permission. The local worker supports `--once` and `--loop --interval 300`. A GitHub-hosted Actions workflow refreshes all ten assets every 30 minutes after the owner configures Secrets, enables the workflow, and sets Pages to GitHub Actions. The static UI remains intact; encrypted live snapshots can be unlocked on the original GitHub Pages URL while public visitors independently see derived GDELT headline sentiment across ten assets and Alternative.me crypto sampled indices. US equity public quotes remain unavailable pending redistribution rights; Finnhub/Yahoo are never projected into the public layer. No live price probability is claimed before prospective calibration. No raw licensed provider data or API credentials are committed.
+
+### Weekly AI shadow audit
+
+[Protocol and private-report access](WEEKLY_OPTIMIZATION.md) · [Latest public weekly audit](WEEKLY_AI_OPTIMIZATION_REPORT.md). Sunday 00:15 UTC; no automatic production promotion.

@@ -373,7 +373,8 @@ def market_data(asset,now):
     rows={}
     for b in bars.itertuples():
         t=(b.price_close_at-offset).ceil("h")+offset
-        if t<=end:rows[iso(t)]={"price":float(b.close),"priceTime":int(b.price_close_at.timestamp()*1000)}
+        if t<=end:rows[iso(t)]={"price":float(b.close),"priceTime":int(b.price_close_at.timestamp()*1000),
+                           "priceOpenTime":int(b.price_open_at.timestamp()*1000),"volume":float(b.volume) if hasattr(b,"volume") else None}
     return rows,latest,source
 
 
@@ -572,6 +573,11 @@ def cycle(assets,root,state,settings,client,predict,*,market_fetch=market_data,n
             snapshot=make_snapshot(a,observed(),state.items(a),state.polls(a),prices,quote,source_status,fng,poll_interval=poll_interval)
             LiveSnapshot.model_validate(snapshot)
             write_json(snapshot,path)
+            try:
+                from shadow_capture import capture
+                capture(root,a,snapshot,prices,state.items(a),source_status["market"]["status"]=="ok")
+            except Exception as exc:
+                LOG.warning("Private shadow capture unavailable: %s",type(exc).__name__)
         except Exception:
             failures.add(a);LOG.error("%s snapshot invalid; preserved last valid output",a);continue
         LOG.info("%s %s | market=%s news=%s | observed items=%d",a,snapshot["forecast_status"],source_status["market"]["status"],source_status["news"]["status"],len(snapshot["headlines"]))

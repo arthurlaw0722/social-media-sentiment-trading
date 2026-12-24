@@ -22,7 +22,7 @@ from live_contract import LiveSnapshot
 
 ASSETS=("BTC","ETH","SOL","BNB","XRP","NVDA","TSLA","AAPL","MSFT","AMD")
 VERSION="pulse.live.sealed.v1"
-ALLOWED_STATE={"live_state.sqlite3","live_fear_greed.json",*(f"pulse_live_{a}.json" for a in ASSETS)}
+ALLOWED_STATE={"live_state.sqlite3","live_fear_greed.json","shadow_observations.json",*(f"pulse_live_{a}.json" for a in ASSETS)}
 MAX_STATE=32_000_000
 
 
