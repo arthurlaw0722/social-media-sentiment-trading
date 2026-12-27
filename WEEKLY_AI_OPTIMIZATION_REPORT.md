@@ -1,6 +1,6 @@
 # Market Pulse | Weekly AI optimization audit
 
-Audit as of **2026-12-24T11:36:50.981313+00:00 UTC** · scheduled Sundays 00:15 UTC · shadow-only, no model updates.
+Audit as of **2026-12-27T05:36:38.417311+00:00 UTC** · scheduled Sundays 00:15 UTC · shadow-only, no model updates.
 
 **Governance: HOLD_CHAMPION** · no trading or production weight changes.
 
@@ -8,16 +8,16 @@ Audit as of **2026-12-24T11:36:50.981313+00:00 UTC** · scheduled Sundays 00:15 
 
 | Asset | Sampled hours | Fully observed hours | Sentiment hours | Mean | SD | Diagnostics |
 |---|---:|---:|---:|---:|---:|---|
-| BTC | 2 | 0 / 168 | 1 | 77.73 | — | COLD_START |
-| ETH | 2 | 0 / 168 | 0 | — | — | COLD_START |
-| SOL | 2 | 0 / 168 | 0 | — | — | COLD_START |
-| BNB | 2 | 0 / 168 | 0 | — | — | COLD_START |
-| XRP | 2 | 0 / 168 | 0 | — | — | COLD_START |
-| NVDA | 2 | 0 / 168 | 0 | — | — | COLD_START |
-| TSLA | 2 | 0 / 168 | 0 | — | — | COLD_START |
-| AAPL | 2 | 0 / 168 | 0 | — | — | COLD_START |
-| MSFT | 2 | 0 / 168 | 0 | — | — | COLD_START |
-| AMD | 2 | 0 / 168 | 0 | — | — | COLD_START |
+| BTC | 14 | 0 / 168 | 7 | 58.49 | 14.91 | COLD_START |
+| ETH | 14 | 0 / 168 | 0 | — | — | COLD_START |
+| SOL | 14 | 0 / 168 | 1 | 58.21 | — | COLD_START |
+| BNB | 14 | 0 / 168 | 1 | 66.67 | — | COLD_START |
+| XRP | 14 | 0 / 168 | 0 | — | — | COLD_START |
+| NVDA | 14 | 0 / 168 | 9 | 43.29 | 24.96 | COLD_START |
+| TSLA | 14 | 0 / 168 | 4 | 52.89 | 11.21 | COLD_START |
+| AAPL | 14 | 0 / 168 | 8 | 53.80 | 8.50 | COLD_START |
+| MSFT | 14 | 0 / 168 | 3 | 36.03 | 24.94 | COLD_START |
+| AMD | 14 | 0 / 168 | 2 | 51.17 | 0.68 | COLD_START |
 
 A successful partial GDELT sample is not full hourly coverage. Blank statistics mean insufficient observations. Data coverage is not market-wide silence.
 Sources: [GDELT Project](https://www.gdeltproject.org/) and [Alternative.me](https://alternative.me/crypto/api/).
