@@ -3,7 +3,7 @@
 
 ## [Open Market Pulse — Live Dashboard](https://arthurlaw0722.github.io/social-media-sentiment-trading/)
 
-**Start here.** Public dashboard, ten assets, live data collection and historical model evaluation. No login, API key or local server is required for the public view.
+**Start here.** Interactive dashboard for ten assets. Opens the frozen, real-data historical research by default; choose Live Telemetry to view autonomous data collection. No login, API key or local server is required for the public view.
 
 ---
 
@@ -29,7 +29,7 @@ Pulse Terminal (Market Pulse) is an end-to-end research platform that investigat
 
 ## Dashboard: what the data means
 
-The main dashboard opens in public telemetry mode when a valid cloud snapshot is available. Use **Historical research** to inspect the frozen empirical studies separately.
+The main dashboard opens in **Historical Research** mode with a clearly dated frozen archive and out-of-sample research snapshot. Choose **Live Telemetry** at the top to view recent derived observations; unlock the private vault separately when needed. The historical research modal is available in either mode. Missing observations are not interpolated.
 
 | Mode | Data and access | Interpretation |
 | --- | --- | --- |

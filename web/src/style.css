@@ -210,3 +210,17 @@ footer .research-link:hover{text-decoration:underline}
 .empirical-table th:first-child{text-align:left;text-transform:capitalize}
 .empirical-table thead{color:#a6bbca}
 .empirical-chart{width:100%;min-width:0;margin-top:8px}
+
+/* Mode control uses the existing segmented terminal style. */
+.mode-toolbar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px}
+.mode-context{font-size:11px;color:var(--muted);flex:1;min-width:180px}
+.mode-research{display:inline-flex;align-items:center;gap:6px;color:#9ae5f2;font-size:11px;background:transparent;border:0;cursor:pointer}
+.archive-summary .archive-value{font-family:var(--mono);font-size:18px;color:#d3e7f1;margin:6px 0;line-height:1.3}
+.archive-summary .archive-value span{font-size:11px;color:var(--muted)}
+.archive-summary .archive-research-link{display:inline-flex;align-items:center;gap:6px;color:#9ae5f2;font-size:11px;margin:10px;background:transparent;border:0;cursor:pointer}
+@media(max-width:760px){.mode-toolbar{gap:7px;margin-bottom:8px}.mode-context{flex-basis:100%;order:3}.mode-research{margin-left:auto}}
+
+.stream[data-session="FROZEN ARCHIVE"] i,.stream[data-session="LIVE DATA UNAVAILABLE"] i,.stream[data-session="TELEMETRY STALE"] i{animation:none;background:#90a5bb;box-shadow:none}
+@media(max-width:760px){.chart-note{flex-wrap:wrap;gap:5px;white-space:normal}}
+
+.tiles>.empty{grid-column:1/-1}

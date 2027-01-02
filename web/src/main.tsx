@@ -17,6 +17,7 @@ import {importLiveKey} from './services/cloudLive.ts'
 import {loadLivePulse,liveWindow,isHostedPages,type LiveSnapshot,type LiveHeadline} from './services/livePulse.ts'
 import {loadPublicTelemetry,telemetryStatus,telemetryWindow,type PublicTelemetry,type Catalyst,type OpenProvenance} from './services/publicTelemetry.ts'
 import type {ResearchFrame,ResearchView} from './api/pulseClient.ts'
+import {DASHBOARD_MODES,DEFAULT_DASHBOARD_MODE,displaySource,type DashboardMode} from './services/displayMode.ts'
 import './style.css'
 
 const timeFmt=new Intl.DateTimeFormat('en-GB',{timeZone:'UTC',hour:'2-digit',minute:'2-digit',hourCycle:'h23'})
@@ -108,8 +109,8 @@ function Timeline({asset,range,data,visible,selected,eventFrame,onClear,indexed=
       x1={band.start} x2={band.end} y1={0} y2={100} fill="#3b82f6" fillOpacity={.105} stroke="none"
       zIndex={-50} ifOverflow="hidden"/>)}
      <ReferenceLine yAxisId="sentiment" y={50} stroke="#375160" strokeDasharray="4 5"/>
-     <Area yAxisId="sentiment" type="monotone" dataKey="sentiment" stroke="#10b981" strokeWidth={1.45} fill="url(#sentimentFill)" isAnimationActive={false} activeDot={{r:3,fill:'#10b981',stroke:'#06090f'}}/>
-     {quotes.length>0&&<Line yAxisId="price" type="monotone" dataKey="price" stroke="#22d3ee" strokeWidth={2} className="price-line" dot={false} isAnimationActive={false} activeDot={{r:4,fill:'#22d3ee',stroke:'#06090f'}}/>}
+     <Area yAxisId="sentiment" type="monotone" dataKey="sentiment" stroke="#10b981" strokeWidth={1.45} fill="url(#sentimentFill)" connectNulls={false} dot={rows.some(r=>r.sentiment===null)?{r:2,fill:"#10b981",stroke:"none"}:false} isAnimationActive={false} activeDot={{r:3,fill:'#10b981',stroke:'#06090f'}}/>
+     {quotes.length>0&&<Line yAxisId="price" type="monotone" dataKey="price" stroke="#22d3ee" strokeWidth={2} className="price-line" connectNulls={false} dot={quotes.length<rows.length?{r:2.4,fill:"#22d3ee",stroke:"none"}:false} isAnimationActive={false} activeDot={{r:4,fill:'#22d3ee',stroke:'#06090f'}}/>}
      {showMarks&&events.map(e=>{
       const emphasized=visible.has(e.id), focused=selected?.id===e.id
       return <ReferenceDot className={`event-marker event-${e.sentiment_polarity} ${emphasized?'is-match':'is-muted'}`} key={e.id} yAxisId="sentiment" x={e.time} y={e.score}
@@ -124,7 +125,7 @@ function Timeline({asset,range,data,visible,selected,eventFrame,onClear,indexed=
      <button type="button" aria-label="Clear focused timestamp" onClick={onClear}>×</button>
    </div>}
   </div>
-  <div className="chart-note"><span><i className="mini-dot"/> {num.format(rows.length)} × {data.bucketMinutes}m buckets</span><span>{asset.market==='Crypto'?'24/7 sample':<><i className="session-band-key"/> Outside regular hours</>} · UTC</span></div>
+  <div className="chart-note"><span><i className="mini-dot"/> {num.format(rows.length)} × {data.bucketMinutes}m buckets · {num.format(quotes.length)} price / {num.format(rows.filter(r=>r.sentiment!==null).length)} sentiment observations</span><span>{asset.market==='Crypto'?'24/7 sample':<><i className="session-band-key"/> Outside regular hours</>} · UTC</span></div>
  </Card>
 }
 function Feed({visible,platform,setPlatform,tag,onClearTag,selected,onSelect,empirical=false}:{
@@ -148,6 +149,30 @@ function Feed({visible,platform,setPlatform,tag,onClearTag,selected,onSelect,emp
  </div>
  <div className="feed-foot">{empirical?"Frozen aggregate research · live social API offline":"Simulated authors and scores · click to locate event"}</div>
  </Card>
+}
+function ArchiveSummary({study,horizon,onResearch,error}:{study:EmpiricalStudy|null;horizon:ForecastHorizon;onResearch:()=>void;error:string|null}) {
+ const h=study?.horizons[horizon==='1H'?'1h':'4h']
+ const format=(x:number|null|undefined)=>x==null?'—':x.toFixed(4)
+ const a=h?.conditional_metrics.all.metrics.xgboost_price_only?.roc_auc,b=h?.conditional_metrics.all.metrics.xgboost_price_sentiment?.roc_auc
+ const active=h?.conditional_metrics.active
+ const full=h?.backtest.xgboost_full.metrics
+ return <Card className="panel feed"><div className="panel-head">
+  <div className="kicker"><Activity size={15}/> EMPIRICAL STUDY</div><div className="feed-title"><h2>Research snapshot</h2><span className="counter">{horizon}</span></div>
+  <div className="feed-filters"><span className="tag">FROZEN ARCHIVE · OUT OF SAMPLE</span></div>
+ </div><div className="feed-body archive-summary">
+  {h?<><div className="post"><div className="post-head"><strong>Price vs. price + sentiment</strong></div>
+   <div className="post-meta"><span>XGBoost ROC-AUC · all hours</span></div>
+   <div className="archive-value">{format(a)} <span>→</span> <strong className={a!=null&&b!=null?(b>=a?'up':'down'):''}>{format(b)}</strong></div>
+   <div className="post-meta"><span>{num.format(h.split.oos_n)} OOS labels · {h.fold_count} walk-forward folds</span></div></div>
+   <div className="post"><div className="post-head"><strong>Active-social regime</strong></div>
+    <div className="archive-value">{format(active?.metrics.xgboost_price_only?.roc_auc)} <span>→</span> <strong>{format(active?.metrics.xgboost_price_sentiment?.roc_auc)}</strong></div>
+    <div className="post-meta"><span>{num.format(active?.n??0)} observations · ≥3 posts / 3h</span></div></div>
+   <div className="post"><div className="post-head"><strong>Net-of-cost backtest</strong></div>
+    <div className="archive-value"><strong className={(full?.total_return_pct??0)>=0?'up':'down'}>{signed(full?.total_return_pct??null,2)}%</strong><span> · {full?.total_trades??'—'} trades</span></div>
+    <div className="post-meta"><span>Historical execution only · no live trading</span></div></div>
+   <button type="button" className="research-link archive-research-link" onClick={onResearch}>Open historical research <ExternalLink size={13}/></button>
+  </>:<p className="empty">{error?'Archive unavailable.':'Loading the frozen historical study…'}</p>}
+ </div><div className="feed-foot">Retrospective evidence · no claim of persistent alpha</div></Card>
 }
 function LiveFeed({headlines,status,tag,onClearTag}:{headlines:LiveHeadline[],status:string,tag:string|null,onClearTag:()=>void}){
  const visible=tag?headlines.filter(h=>h.catalyst===tag):headlines
@@ -178,7 +203,7 @@ function TelemetryFeed({catalysts,tag,onClearTag}:{catalysts:Catalyst[],tag:stri
 function Heat({themes,total,range,selected,onTag,empirical=false}:{themes:{tag:string;count:number}[],total:number,range:Timeframe,selected:string|null,onTag:(tag:string)=>void,empirical?:boolean}) {
  return <Card className="panel heat">
   <div className="panel-head heat-head"><div><div className="kicker"><Layers3 size={15}/> NARRATIVE DENSITY</div><h2>Keyword heatmap</h2></div><span className="heat-caption">Mention counts <b>{range}</b></span></div>
-  <div className="tiles">{empirical&&!themes.length&&<p className="empty">Keyword-level aggregates are unavailable in the frozen archive.</p>}{themes.map(({tag,count},i)=><button key={tag} type="button" className="tile"
+  <div className="tiles">{!themes.length&&<p className="empty">{empirical?"Keyword-level aggregates are unavailable in the frozen archive.":"No eligible keyword aggregates in this window."}</p>}{themes.map(({tag,count},i)=><button key={tag} type="button" className="tile"
    aria-pressed={selected===tag} aria-label={'Filter by #'+tag} onClick={()=>onTag(tag)}
    style={{'--intensity':.09+.36*count/Math.max(1,themes[0].count)} as CSSProperties}
    title={num.format(count)+' matching collected items'}>
@@ -187,7 +212,8 @@ function Heat({themes,total,range,selected,onTag,empirical=false}:{themes:{tag:s
  </Card>
 }
 function App() {
- const [symbol,setSymbol]=useState<Symbol>('BTC'),[range,setRange]=useState<Timeframe>('24H')
+ const [symbol,setSymbol]=useState<Symbol>('BTC'),[range,setRange]=useState<Timeframe>('7D')
+ const [mode,setMode]=useState<DashboardMode>(DEFAULT_DASHBOARD_MODE)
  const [platform,setPlatform]=useState<PlatformFilter>('All'),[keyword,setKeyword]=useState<string|null>(null)
  const [selected,setSelected]=useState<Event|null>(null),[filterSpam,setFilterSpam]=useState(true)
  const [researchOpen,setResearchOpen]=useState(false)
@@ -228,7 +254,7 @@ function App() {
    try{
     const key=await importLiveKey(unlockInput)
     await loadLivePulse(symbol,undefined,key)
-    setCloudKey(key);setUnlockInput('');setUnlockOpen(false)
+    setCloudKey(key);setMode('Live Telemetry');setSelected(null);setKeyword(null);setUnlockInput('');setUnlockOpen(false)
    }catch(e){setUnlockError(e instanceof DOMException?'Incorrect private live key or encrypted snapshot unavailable':String(e))}
    finally{setUnlockBusy(false)}
  }
@@ -241,9 +267,14 @@ function App() {
   const timer=window.setInterval(tick,300000)
   return ()=>{active=false;controller.abort();window.clearInterval(timer)}
  },[symbol,cloudKey])
- const live=liveLoaded?.asset===symbol&&(!isHostedPages()||cloudKey)?liveLoaded:null
+ const liveCandidate=liveLoaded?.asset===symbol&&(!isHostedPages()||cloudKey)?liveLoaded:null
  const publicStatus=telemetry?.asset===symbol?telemetry:null
- const publicView=!live&&publicStatus?telemetryWindow(publicStatus,range):null
+ const publicCandidate=publicStatus?telemetryWindow(publicStatus,range):null
+ const source=displaySource(mode,!!liveCandidate,!!publicCandidate)
+ const archiveMode=source==='archive'
+ const liveUnavailable=source==='unavailable'
+ const live=source==='private'?liveCandidate:null
+ const publicView=source==='public'?publicCandidate:null
  const derived=!!publicView
  const publicFresh=publicStatus?telemetryStatus(publicStatus):null
  const liveView=live?liveWindow(live,range):null
@@ -253,7 +284,7 @@ function App() {
  const research=useMemo(()=>features?runResearch(features.frames):null,[features])
  const emptyTime=Math.floor(Date.now()/HOUR)*HOUR
  const emptyRow:ResearchFrame={time:emptyTime,price:null,priceTime:null,posts:0,seen:null,excluded:null,flagged:null,scoreSum:null,sentiment:null,momentum:null,hourSentiment:null,hourVolume:0,z:null}
- const report:DisplayView=liveView??publicView??archive?.dashboard??demoReport??{start:emptyTime-RANGE[range].hours*HOUR,end:emptyRow,rows:[],quotes:[],index:null,total:null,discarded:null,flagged:null,active:0,bucketMinutes:60,events:[],themes:[]}
+ const report:DisplayView=liveView??publicView??(archiveMode?(archive?.dashboard??demoReport):null)??{start:emptyTime-RANGE[range].hours*HOUR,end:emptyRow,rows:[],quotes:[],index:null,total:null,discarded:null,flagged:null,active:0,bucketMinutes:60,events:[],themes:[]}
  const visible=useMemo(()=>matchingEvents(report.events,platform,keyword),[report.events,platform,keyword])
  const highlights=useMemo(()=>new Set(visible.map(e=>e.id)),[visible])
  const {end,rows,total,discarded,flagged}=report
@@ -261,16 +292,17 @@ function App() {
  const sampleFallback=derived&&report.index===null&&sample?.sample_sentiment_index!=null
  const index=sampleFallback?sample!.sample_sentiment_index:report.index
  const stance=index===null?'No usable posts':index>=55?'Bullish':index<=45?'Bearish':'Balanced'
- const filtered=derived?(publicStatus?.metrics?.filtered_ratio==null?null:100*publicStatus.metrics.filtered_ratio):live?(live.stats.raw_seen?100*live.stats.filtered_or_duplicate/live.stats.raw_seen:null):empirical?(archive?100*archive.dataset.filtered_ratio:null):(total?100*(discarded??0)/total:0)
+ const filtered=liveUnavailable?null:derived?(publicStatus?.metrics?.filtered_ratio==null?null:100*publicStatus.metrics.filtered_ratio):live?(live.stats.raw_seen?100*live.stats.filtered_or_duplicate/live.stats.raw_seen:null):empirical?(archive?100*archive.dataset.filtered_ratio:null):(total?100*(discarded??0)/total:0)
  const z=end.z, momentum=end.momentum
- const q=live||derived?undefined:archive?.horizons[horizon==='1H'?'1h':'4h'].forecast
- const forecast=live||derived?{upsideProbability:.5,downsideProbability:.5,bias:"neutral" as const,sentiment:end.hourSentiment,momentum,volume:z,volumeMultiplier:1}:q?{upsideProbability:q.upside_probability,downsideProbability:q.downside_probability,bias:forecastBias(q.upside_probability),sentiment:end.hourSentiment,momentum,volume:z,volumeMultiplier:1}:
+ const q=!archiveMode?undefined:archive?.horizons[horizon==='1H'?'1h':'4h'].forecast
+ const forecast=!archiveMode?{upsideProbability:.5,downsideProbability:.5,bias:"neutral" as const,sentiment:end.hourSentiment,momentum,volume:z,volumeMultiplier:1}:q?{upsideProbability:q.upside_probability,downsideProbability:q.downside_probability,bias:forecastBias(q.upside_probability),sentiment:end.hourSentiment,momentum,volume:z,volumeMultiplier:1}:
        computePriceForecast({sentiment_index:index,sentiment_momentum:momentum,volume_zscore:z},{window:range,horizon},filterSpam)
  const target=q?Date.parse(q.target_decision_at):end.time+FORECAST_HOURS[horizon]*HOUR
  const asset=ASSETS[symbol]
  const isCrypto=asset.market==='Crypto'
- const session=live?(live.forecast_status==='live_streaming'?'LIVE STREAMING':live.forecast_status==='live_stale'?'LIVE DATA STALE':'LIVE · LIMITED'):derived?(publicFresh==='live_streaming'?'LIVE TELEMETRY':publicFresh==='live_stale'?'TELEMETRY STALE':'TELEMETRY · LIMITED'):empirical?(isCrypto?'FROZEN ARCHIVE':archive?.dashboard.market_session??'FROZEN ARCHIVE'):marketSession(asset.market,end.time)
- const asOf=live?Date.parse(live.generated_at):derived&&publicStatus?Date.parse(publicStatus.generated_at):archive?Date.parse(archive.data_end):AS_OF
+ const session=liveUnavailable?'LIVE DATA UNAVAILABLE':live?(live.forecast_status==='live_streaming'?'LIVE STREAMING':live.forecast_status==='live_stale'?'LIVE DATA STALE':'LIVE · LIMITED'):derived?(publicFresh==='live_streaming'?'LIVE TELEMETRY':publicFresh==='live_stale'?'TELEMETRY STALE':'TELEMETRY · LIMITED'):empirical?'FROZEN ARCHIVE':marketSession(asset.market,end.time)
+ const asOf=liveUnavailable?emptyTime:live?Date.parse(live.generated_at):derived&&publicStatus?Date.parse(publicStatus.generated_at):archive?Date.parse(archive.data_end):AS_OF
+ const changeMode=(value:DashboardMode)=>{setMode(value);setSelected(null);setKeyword(null)}
  const clearFocus=()=>{setSelected(null);selectedFrom.current?.focus()}
  return <><header className="site-header"><div className="nav-shell">
   <div className="brand"><div className="brand-icon"><AudioLines size={22}/></div><div><b>PULSE<span> TERMINAL</span></b><small>SOCIAL INTELLIGENCE</small></div></div>
@@ -282,34 +314,39 @@ function App() {
    <Range value={range} options={Object.keys(RANGE) as Timeframe[]} onChange={v=>{setRange(v);setSelected(null)}} label="Timeframe"/>
   </div>
   <div className={'stream '+(isCrypto?'stream-crypto':'stream-equity')} data-session={session}
-   aria-label={session+(live?' · Private live research.':derived?' · Public derived metrics.':empirical?' · Empirical research, not live.':' market regime. Simulated replay; live APIs disconnected.')}><i/><div><b>{session}</b><small>{live?("Market "+live.sources.market.status+" · News "+live.sources.news.status):derived?(sample?.news_source??"Derived metrics")+" · 30m schedule":empirical?(archive?"Empirical study · historical":loadError?"Archive unavailable":"Loading archive…"):"Simulated replay · APIs offline"}</small></div></div>
+   aria-label={session+(liveUnavailable?' · No valid live snapshot.':live?' · Private live research.':derived?' · Public derived metrics.':empirical?' · Empirical research, not live.':' market regime. Simulated replay; live APIs disconnected.')}><i/><div><b>{session}</b><small>{liveUnavailable?'No valid snapshot':live?("Market "+live.sources.market.status+" · News "+live.sources.news.status):derived?(sample?.news_source??"Derived metrics")+" · 30m schedule":empirical?(archive?"Empirical study · historical":loadError?"Archive unavailable":"Loading archive…"):"Simulated replay · APIs offline"}</small></div></div>
  </div></header>
  <main className="shell">
-  <div className="workspace-heading"><div><div className="breadcrumb">WORKSPACE <span>/</span> SOCIAL SENTIMENT</div><h1>Market Pulse</h1></div><div className="workspace-meta"><span className={isCrypto?'market-crypto':'market-equity'}>{asset.market.toUpperCase()}</span>{empirical&&!archive&&!live&&!derived?<span>{loadError?"Archive unavailable":"Loading archive…"}</span>:<time dateTime={new Date(asOf).toISOString()}>{dayFmt.format(asOf)} {new Date(asOf).getUTCFullYear()} · {markTime(asOf)} UTC</time>}</div></div>
+  <div className="workspace-heading"><div><div className="breadcrumb">WORKSPACE <span>/</span> SOCIAL SENTIMENT</div><h1>Market Pulse</h1></div><div className="workspace-meta"><span className={isCrypto?'market-crypto':'market-equity'}>{asset.market.toUpperCase()}</span>{liveUnavailable?<span>Awaiting live snapshot</span>:empirical&&!archive&&!live&&!derived?<span>{loadError?"Archive unavailable":"Loading archive…"}</span>:<time dateTime={new Date(asOf).toISOString()}>{dayFmt.format(asOf)} {new Date(asOf).getUTCFullYear()} · {markTime(asOf)} UTC</time>}</div></div>
+  <div className="mode-toolbar" data-mode={mode}>
+   <Range value={mode} onChange={changeMode} options={[...DASHBOARD_MODES]} label="Dashboard view"/>
+   <span className="mode-context" role="status">{archiveMode?"Historical research · fixed archive, not a current-market forecast":liveUnavailable?"Live data unavailable · select Historical Research to view the frozen study":live?"Private live snapshot · unlocked locally":"Public live telemetry · sparse observations may leave gaps"}</span>
+   {archiveMode&&archive&&<button className="research-link mode-research" type="button" onClick={()=>setResearchOpen(true)}>View backtest <ExternalLink size={13}/></button>}
+  </div>
   <section className="metrics" aria-label="Sentiment metrics">
    <Metric index="01" title="Sentiment index" Icon={Activity} aside={index!==null&&<Gauge value={index}/>} foot={sampleFallback?'Latest 6h observed sample · '+sample!.sample_count+' items':range+' window · '+stance} hint={derived?"GDELT news sample; completed first-seen buckets or clearly labelled latest observed sample.":live?"First-seen news sentiment in completed hourly buckets; 50 neutral.":empirical?"Clean archive weighted sentiment; 50 neutral.":"Synthetic aggregate on a 0–100 scale; 50 is neutral."}><strong>{index?.toFixed(1)??'—'}</strong><span className="suffix"> / 100</span></Metric>
-   <Metric index="02" title="Sentiment momentum" Icon={ChartNoAxesCombined} aside={<Spark rows={rows} value={momentum??0}/>} foot="EMA 1h − EMA 24h" hint="EMA spans 1h and 24h, rescaled to the selected chart resolution."><strong className={(momentum??0)>=0?'up':'down'}>{signed(momentum)}</strong><span className="suffix"> pts</span></Metric>
+   <Metric index="02" title="Sentiment momentum" Icon={ChartNoAxesCombined} aside={momentum!==null&&<Spark rows={rows} value={momentum}/>} foot="EMA 1h − EMA 24h" hint="EMA spans 1h and 24h, rescaled to the selected chart resolution."><strong className={(momentum??0)>=0?'up':'down'}>{signed(momentum)}</strong><span className="suffix"> pts</span></Metric>
    <Metric index="03" title="Social volume Z-score" Icon={MessageSquare} aside={<span className={'metric-orb '+((z??0)>=2?'alert':'')}><Zap size={20}/></span>} foot={num.format(end.hourVolume)+' posts in latest hour'} hint="Compares the latest completed hour with matching UTC windows over the prior seven days."><strong>{signed(z,2)}</strong><span className="suffix"> σ</span></Metric>
    <Metric index="04" title="Bot / spam filtered" Icon={ShieldCheck}
     aside={<button type="button" className="filter-switch" role="switch" aria-checked={empirical||filterSpam} disabled={empirical} aria-label="Bot/spam filter"
       onClick={()=>{setFilterSpam(v=>!v);setSelected(null)}}><span>{empirical?'ON':filterSpam?'ON':'OFF'}</span><i/></button>}
-    foot={derived?"Filtered share · collected sample":live?num.format(live.stats.filtered_or_duplicate)+" / "+num.format(live.stats.raw_seen)+" · collected sample":empirical?(archive?num.format(archive.dataset.filtered_count)+' / '+num.format(archive.dataset.total_raw_posts)+' · full archive':'Archive not loaded'):filterSpam?num.format(discarded??0)+' / '+num.format(total??0)+' posts · '+range:num.format(flagged??0)+' flagged · filter off'}
+    foot={liveUnavailable?'Live snapshot unavailable':derived?"Filtered share · collected sample":live?num.format(live.stats.filtered_or_duplicate)+" / "+num.format(live.stats.raw_seen)+" · collected sample":empirical?(archive?num.format(archive.dataset.filtered_count)+' / '+num.format(archive.dataset.total_raw_posts)+' · full archive':'Archive not loaded'):filterSpam?num.format(discarded??0)+' / '+num.format(total??0)+' posts · '+range:num.format(flagged??0)+' flagged · filter off'}
     hint={derived?"Aggregate filtered ratio; raw counts private.":live?"Duplicate repeats and spam removed; no bot identity inference.":empirical?"Frozen archive spam/dedup statistics; cannot rerun raw posts.":"Flag posts with more than three cashtags or low credibility."}><strong>{filtered?.toFixed(1)??"—"}</strong><span className="suffix"> %</span></Metric>
   </section>
   <SignalForecast forecast={forecast} horizon={horizon} window={range} target={target}
-   regularQuote={q?q.market_window_status!=="outside_regular_session":hasPriceAtClose(asset.market,target)} spamEnabled={empirical||filterSpam} onHorizon={setHorizon} empirical={empirical} unavailable={!!live||derived||(empirical&&!archive)} unavailableReason={live||derived?"Live headline NLP · price forecast not validated":undefined} entryThreshold={q?.policy_threshold} exitThreshold={q?.exit_policy_threshold}/>
+   regularQuote={q?q.market_window_status!=="outside_regular_session":hasPriceAtClose(asset.market,target)} spamEnabled={empirical||filterSpam} onHorizon={setHorizon} empirical={empirical} unavailable={!archiveMode||(empirical&&!archive)} unavailableReason={!archiveMode?"Live headline NLP · price forecast not validated":undefined} entryThreshold={q?.policy_threshold} exitThreshold={q?.exit_policy_threshold}/>
   <section className="desk" aria-label="Sentiment workspace">
    <Timeline asset={asset} range={range} data={report} visible={highlights} selected={selected}
-    eventFrame={selected?features?.chartEvent.get(selected.time):undefined} onClear={clearFocus} empirical={empirical} indexed={derived||(!live&&archive?.price_unit==="index_base_100")} liveQuote={live?.market_quote} publicQuote={sample??undefined}/>
-   {live&&liveView?<LiveFeed headlines={liveView.headlines} status={live.sources.news.status.replaceAll("_"," ")+(live.sources.news.last_success?" · collected "+dayFmt.format(new Date(live.sources.news.last_success))+" "+markTime(Date.parse(live.sources.news.last_success))+" UTC":"")} tag={keyword} onClearTag={()=>setKeyword(null)}/>:publicView?<TelemetryFeed catalysts={publicView.catalysts} tag={keyword} onClearTag={()=>setKeyword(null)}/>:<Feed visible={visible} platform={platform} setPlatform={v=>{setPlatform(v);setSelected(null)}}
+    eventFrame={selected?features?.chartEvent.get(selected.time):undefined} onClear={clearFocus} empirical={empirical} indexed={derived||(archiveMode&&archive?.price_unit==="index_base_100")} liveQuote={live?.market_quote} publicQuote={sample??undefined}/>
+   {archiveMode&&empirical?<ArchiveSummary study={archive} horizon={horizon} onResearch={()=>setResearchOpen(true)} error={loadError}/>:liveUnavailable?<LiveFeed headlines={[]} status="Awaiting valid live snapshot" tag={null} onClearTag={()=>setKeyword(null)}/>:live&&liveView?<LiveFeed headlines={liveView.headlines} status={live.sources.news.status.replaceAll("_"," ")+(live.sources.news.last_success?" · collected "+dayFmt.format(new Date(live.sources.news.last_success))+" "+markTime(Date.parse(live.sources.news.last_success))+" UTC":"")} tag={keyword} onClearTag={()=>setKeyword(null)}/>:publicView?<TelemetryFeed catalysts={publicView.catalysts} tag={keyword} onClearTag={()=>setKeyword(null)}/>:<Feed visible={visible} platform={platform} setPlatform={v=>{setPlatform(v);setSelected(null)}}
     tag={keyword} onClearTag={()=>{setKeyword(null);setSelected(null)}} selected={selected}
     onSelect={(e,from)=>{selectedFrom.current=from;setSelected(selected?.id===e.id?null:e)}} empirical={empirical}/>}
   </section>
   <Heat themes={report.themes} total={report.active} range={range} selected={keyword}
-   onTag={tag=>{setKeyword(tag===keyword?null:tag);setSelected(null)}} empirical={empirical&&!live&&!derived}/>
-  <footer><div>{live?<><b>{session}</b> · Personal-use snapshot. Completed hourly bars; price model not validated on news feed. {live.fear_greed&&<><a href={live.fear_greed.url} target="_blank" rel="noopener noreferrer">Alternative.me Bitcoin Fear &amp; Greed</a>: {live.fear_greed.value}/100 · {live.fear_greed.classification} · daily.</>}</>:derived?<><b>LIVE TELEMETRY (DERIVED METRICS)</b> · {publicFresh==='live_stale'?"Stale snapshot":publicFresh==='live_degraded'?"Limited sources":"Sampled data"}. News: <a href="https://www.gdeltproject.org/" target="_blank" rel="noopener noreferrer">GDELT Project</a> / {sample?.model} · {sample?.news_status??"unknown"}. {sample?.price_status==='license_required'?"Public equity quotes require a data licence.":<>Price: <a href="https://alternative.me/crypto/api/" target="_blank" rel="noopener noreferrer">Alternative.me</a> · sampled base 100 {sample?.price_anchor_at?new Date(sample.price_anchor_at).toISOString():"(no quote)"}.</>} {sample?.fear_greed!=null&&<> <a href="https://alternative.me/crypto/fear-and-greed-index/" target="_blank" rel="noopener noreferrer">Alternative.me Bitcoin Fear &amp; Greed</a>: {sample.fear_greed}/100 · daily.</>} Live probability not validated.</>:empirical?<><b>{archive?"EMPIRICAL STUDY (FROZEN ARCHIVE)":"EMPIRICAL ARCHIVE UNAVAILABLE"}</b> {archive?.price_unit==="index_base_100"?"Derived price index and research metrics; historical, not live.":"Historical aggregate research; not live."}</>:<><b>DEMO DATA</b> No empirical archive for this asset. Seeded simulation, APIs offline.</>}</div>
-   <div>{!live&&!derived&&publicStatus&&<span title="Pipeline heartbeat only; displayed chart and research are frozen historical data"><b>{publicFresh==='live_stale'?'CLOUD TELEMETRY STALE':'CLOUD TELEMETRY (STATUS ONLY)'}</b> · {dayFmt.format(new Date(publicStatus.generated_at))} {markTime(Date.parse(publicStatus.generated_at))} UTC · {publicFresh==='live_degraded'?'limited':publicFresh==='live_stale'?'stale':'refreshed'} · derived metrics require source rights. </span>}{isHostedPages()&&<button className="research-link" type="button" onClick={()=>{if(cloudKey){setCloudKey(null);setLiveLoaded(null)}else{setUnlockError("");setUnlockOpen(true)}}}>{cloudKey?"Lock private live":"Unlock private live"}</button>} <button className="research-link" type="button" aria-haspopup="dialog" onClick={()=>setResearchOpen(true)}>Historical research <ExternalLink size={13}/></button></div></footer>
-  <details className="method"><summary><CircleHelp size={14}/> Metric definitions</summary><p>{live?"Live: first-seen headlines; startup backlog is display-only. Volume Z requires 168 observed hours; source delays and gaps are not zero volume. Historical research is separate.":empirical?"Archive: weighted sentiment, previous 168-hour volume baseline, calibrated frozen XGBoost. No post-level feed or spam-toggle recalculation survives aggregation.":"Index: mean score of included posts in the selected window. Momentum: EMA 1h minus EMA 24h at the selected bucket resolution, warmed up on earlier data. Volume Z-score: latest hour versus matching UTC hours on the previous seven days using sample standard deviation. The bot filter removes posts with more than three cashtags or credibility below 0.35. Source and keyword filters change the feed and chart event highlights, not aggregate KPIs. Confidence and credibility are simulated."}</p></details>
+   onTag={tag=>{setKeyword(tag===keyword?null:tag);setSelected(null)}} empirical={empirical&&archiveMode}/>
+  <footer><div>{liveUnavailable?<><b>LIVE DATA UNAVAILABLE</b> · No valid snapshot; historical research remains available separately.</>:live?<><b>{session}</b> · Personal-use snapshot. Completed hourly bars; price model not validated on news feed. {live.fear_greed&&<><a href={live.fear_greed.url} target="_blank" rel="noopener noreferrer">Alternative.me Bitcoin Fear &amp; Greed</a>: {live.fear_greed.value}/100 · {live.fear_greed.classification} · daily.</>}</>:derived?<><b>LIVE TELEMETRY (DERIVED METRICS)</b> · {publicFresh==='live_stale'?"Stale snapshot":publicFresh==='live_degraded'?"Limited sources":"Sampled data"}. News: <a href="https://www.gdeltproject.org/" target="_blank" rel="noopener noreferrer">GDELT Project</a> / {sample?.model} · {sample?.news_status??"unknown"}. {sample?.price_status==='license_required'?"Public equity quotes require a data licence.":<>Price: <a href="https://alternative.me/crypto/api/" target="_blank" rel="noopener noreferrer">Alternative.me</a> · sampled base 100 {sample?.price_anchor_at?new Date(sample.price_anchor_at).toISOString():"(no quote)"}.</>} {sample?.fear_greed!=null&&<> <a href="https://alternative.me/crypto/fear-and-greed-index/" target="_blank" rel="noopener noreferrer">Alternative.me Bitcoin Fear &amp; Greed</a>: {sample.fear_greed}/100 · daily.</>} Live probability not validated.</>:empirical?<><b>{archive?"EMPIRICAL STUDY (FROZEN ARCHIVE)":"EMPIRICAL ARCHIVE UNAVAILABLE"}</b> {archive?.price_unit==="index_base_100"?"Derived price index and research metrics; historical, not live.":"Historical aggregate research; not live."}</>:<><b>DEMO DATA</b> No empirical archive for this asset. Seeded simulation, APIs offline.</>}</div>
+   <div>{archiveMode&&publicStatus&&<span title="Pipeline heartbeat only; displayed chart and research are frozen historical data"><b>{publicFresh==='live_stale'?'CLOUD TELEMETRY STALE':'CLOUD TELEMETRY (STATUS ONLY)'}</b> · {dayFmt.format(new Date(publicStatus.generated_at))} {markTime(Date.parse(publicStatus.generated_at))} UTC · {publicFresh==='live_degraded'?'limited':publicFresh==='live_stale'?'stale':'refreshed'} · derived metrics require source rights. </span>}{isHostedPages()&&<button className="research-link" type="button" onClick={()=>{if(cloudKey){setCloudKey(null);setLiveLoaded(null)}else{setUnlockError("");setUnlockOpen(true)}}}>{cloudKey?"Lock private live":"Unlock private live"}</button>} <button className="research-link" type="button" aria-haspopup="dialog" onClick={()=>setResearchOpen(true)}>Historical research <ExternalLink size={13}/></button></div></footer>
+  <details className="method"><summary><CircleHelp size={14}/> Metric definitions</summary><p>{liveUnavailable?"No valid live snapshot. Historical research uses a separate frozen dataset.":derived?"Public live telemetry: sample counts and scores from independent sources. Missing values are not neutral or zero. Price forecasts not validated.":live?"Live: first-seen headlines; startup backlog is display-only. Volume Z requires 168 observed hours; source delays and gaps are not zero volume. Historical research is separate.":empirical?"Archive: weighted sentiment, previous 168-hour volume baseline, calibrated frozen XGBoost. No post-level feed or spam-toggle recalculation survives aggregation.":"Index: mean score of included posts in the selected window. Momentum: EMA 1h minus EMA 24h at the selected bucket resolution, warmed up on earlier data. Volume Z-score: latest hour versus matching UTC hours on the previous seven days using sample standard deviation. The bot filter removes posts with more than three cashtags or credibility below 0.35. Source and keyword filters change the feed and chart event highlights, not aggregate KPIs. Confidence and credibility are simulated."}</p></details>
   <dialog ref={unlockDialog} className="research-dialog" onClose={()=>{setUnlockOpen(false);setUnlockInput('');setUnlockError('')}}>
    <div className="dialog-content"><h2>Private cloud live</h2><p>Enter the private live encryption key. It stays in this browser tab and is never sent to GitHub or any API.</p>
    <form onSubmit={e=>{e.preventDefault();void unlock()}}>
